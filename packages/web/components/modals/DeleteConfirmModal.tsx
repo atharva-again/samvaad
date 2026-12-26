@@ -36,7 +36,7 @@ export function DeleteConfirmModal({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+        <div className="workspace-viewport z-[200] flex items-center justify-center p-4">
           {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -52,7 +52,7 @@ export function DeleteConfirmModal({
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
             transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            className="relative bg-[#0A0A0A] border border-white/10 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl"
+            className="relative bg-[#0A0A0A] border border-white/10 rounded-2xl w-full max-w-sm max-h-full overflow-y-auto shadow-2xl"
           >
             <div className="p-6">
               <div className="flex flex-col items-center text-center gap-4">

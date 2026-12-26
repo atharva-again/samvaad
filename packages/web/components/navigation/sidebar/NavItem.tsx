@@ -30,7 +30,7 @@ export function NavItem({
       id={id}
       onClick={onClick}
       className={cn(
-        "w-full flex items-center transition-all duration-150 relative group rounded-lg cursor-pointer",
+        "w-full max-md:min-h-11 flex items-center transition-all duration-150 relative group rounded-lg cursor-pointer",
         isExpanded ? "gap-3 px-3 py-2" : "justify-center py-2",
         isActive ? "bg-white/10 text-white" : "text-white/50 hover:text-white hover:bg-white/5",
       )}
@@ -40,7 +40,7 @@ export function NavItem({
         <span className="text-[13px] font-medium flex-1 text-left truncate">{label}</span>
       )}
       {isExpanded && shortcut && (
-        <span className="text-[11px] text-white/30 font-mono">{shortcut}</span>
+        <span className="hidden md:inline text-[11px] text-white/30 font-mono">{shortcut}</span>
       )}
 
       {!isExpanded && (

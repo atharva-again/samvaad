@@ -80,7 +80,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 sm:p-6">
+        <div className="workspace-viewport z-[200] flex items-center justify-center p-4 sm:p-6">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -95,7 +95,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.95, opacity: 0, y: 10 }}
             transition={{ type: "spring", stiffness: 350, damping: 25 }}
-            className="relative w-full max-w-2xl bg-[#0A0A0A] border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[500px]"
+            className="relative w-full max-w-2xl bg-[#0A0A0A] border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[500px] max-h-full"
             role="dialog"
             aria-modal="true"
             aria-label="Settings"
@@ -108,7 +108,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1 hover:bg-white/10 rounded-md transition-colors cursor-pointer"
+                className="max-md:p-2 p-1 hover:bg-white/10 rounded-md transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4 text-white/40" />
               </button>
@@ -143,7 +143,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 md:p-8 min-h-0">
+            <div className="flex-1 overflow-y-auto p-4 md:p-8 min-h-0">
               <AnimatePresence mode="wait">
                 {activeTab === "general" && (
                   <motion.div
@@ -166,7 +166,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       {settings && (
                         <>
                           <div className="space-y-3">
-                            <div className="flex items-start gap-4">
+                            <div className="flex max-sm:flex-col items-start gap-4">
                               <div className="flex-1 space-y-1">
                                 <div className="text-sm font-medium text-white">
                                   Default Response Mode
@@ -271,7 +271,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                           </div>
 
                           <div className="space-y-3">
-                            <div className="flex items-start gap-4">
+                            <div className="flex max-sm:flex-col items-start gap-4">
                               <div className="flex-1 space-y-1">
                                 <div className="text-sm font-medium text-white">
                                   Default AI Persona
@@ -414,7 +414,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               </AnimatePresence>
             </div>
 
-            <div className="flex items-center justify-between px-4 py-2.5 border-t border-white/5 bg-white/[0.02] shrink-0">
+            <div className="hidden md:flex items-center justify-between px-4 py-2.5 border-t border-white/5 bg-white/[0.02] shrink-0">
               <div className="flex items-center gap-4 text-[10px] text-white/30">
                 <span className="flex items-center gap-1">
                   <kbd className="px-1.5 py-0.5 bg-white/10 rounded font-mono">Tab</kbd>

@@ -7,7 +7,12 @@ export default defineConfig({
   },
   fmt: {},
   test: {
-    include: ["packages/api/src/**/*.test.ts", "packages/voice-agent/src/**/*.test.ts"],
+    alias: { "@": new URL("./packages/web", import.meta.url).pathname },
+    include: [
+      "packages/api/src/**/*.test.ts",
+      "packages/voice-agent/src/**/*.test.ts",
+      "packages/web/**/*.test.ts",
+    ],
     environment: "node",
   },
   lint: {

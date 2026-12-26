@@ -14,11 +14,11 @@ export function MessageList({ messages, isLoading, onEdit }: MessageListProps) {
   // Scroll to bottom only when new messages are added, not on hover/re-renders
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, []);
+  }, [messages.length]);
 
   return (
     <div className="chat-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-3xl px-6 py-8 md:px-4">
+      <div className="mx-auto w-full max-w-3xl px-4 py-4 md:py-8">
         {messages.map((msg, index) => (
           <MessageBubble
             key={msg.id || `message-${index}`}

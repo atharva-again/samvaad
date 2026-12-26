@@ -1,17 +1,20 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import { Dialog } from "@base-ui/react/dialog";
 import {
   ChevronsLeft,
   ChevronsRight,
   FolderOpen,
   History,
+  Menu,
+  X,
   MessageSquarePlus,
   Pin,
   Search,
 } from "lucide-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   DeleteConfirmModal,
@@ -33,10 +36,23 @@ import { NavItem } from "./sidebar/NavItem";
 import { PopoverContent } from "./sidebar/PopoverContent";
 import { SectionWithPopover } from "./sidebar/SectionWithPopover";
 
-export function IconNavRail() {
+export function IconNavRail({
+  drawerOpen,
+  setDrawerOpen,
+}: {
+  drawerOpen: boolean;
+  setDrawerOpen: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
   const navigate = useNavigate();
   const { user, isLoading, signOut } = useAuth();
-  const { isSidebarOpen: isExpanded, toggleSidebar: setToggleSidebar, isSearchOpen } = useUIStore();
+  const {
+    isSidebarOpen,
+    toggleSidebar,
+    isSearchOpen,
+    toggleSourcesPanel,
+    isSourcesPanelOpen,
+    toggleSearch,
+  } = useUIStore();
   const [showAccountMenu, setShowAccountMenu] = useState(false);
 
   const userAvatar = user?.image;
@@ -98,8 +114,8 @@ export function IconNavRail() {
     toggleSelection,
     deleteSelectedConversations,
   } = useConversationStore();
-  const { toggleSourcesPanel, isSourcesPanelOpen, toggleSearch } = useUIStore();
-  const { modifier: altKey, isMac } = usePlatform();
+  const { modifier: altKey, isMac, isMobile } = usePlatform();
+  const isExpanded = isMobile || isSidebarOpen;
   const metaKey = isMac ? "Cmd" : "Ctrl";
 
   const [isPinnedMenuOpen, setIsPinnedMenuOpen] = useState(false);
@@ -133,7 +149,21 @@ export function IconNavRail() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showAccountMenu]);
 
-  // Global Keyboard Shortcuts for Sidebar
+  const handleSearch = useCallback(() => {
+    setDrawerOpen(false);
+    toggleSearch();
+  }, [setDrawerOpen, toggleSearch]);
+
+  function handleSources() {
+    setDrawerOpen(false);
+    toggleSourcesPanel();
+  }
+
+  function openSettings() {
+    setDrawerOpen(false);
+    setIsSettingsModalOpen(true);
+  }
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // New Chat: Alt + N (Option + N)
@@ -147,19 +177,20 @@ export function IconNavRail() {
       const isCmdOrCtrl = isMac ? e.metaKey : e.ctrlKey;
       if (isCmdOrCtrl && e.key === "/") {
         e.preventDefault();
-        setToggleSidebar();
+        if (isMobile) setDrawerOpen((open) => !open);
+        else toggleSidebar();
       }
 
       // Universal Search: Cmd/Ctrl + K
       if (isCmdOrCtrl && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
-        toggleSearch();
+        handleSearch();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isMac, setToggleSidebar, navigate, toggleSearch]);
+  }, [isMac, isMobile, toggleSidebar, navigate, handleSearch, setDrawerOpen]);
 
   // Fetch conversations on mount (cache-first, then background sync)
   useEffect(() => {
@@ -180,6 +211,7 @@ export function IconNavRail() {
 
   const handleRenameConversation = (id: string) => {
     const conv = conversations.find((c) => c.id === id);
+    setDrawerOpen(false);
     if (conv) setRenameTarget(conv);
   };
 
@@ -192,6 +224,7 @@ export function IconNavRail() {
 
   const handleDeleteConversation = (id: string) => {
     const conv = conversations.find((c) => c.id === id);
+    setDrawerOpen(false);
     if (conv) setDeleteTarget(conv);
   };
 
@@ -230,11 +263,15 @@ export function IconNavRail() {
     await deleteSelectedConversations();
   };
 
-  return (
+  const rail = (
     <div
+      onClickCapture={(event) => {
+        if (!isSelectMode && event.target instanceof Element && event.target.closest("a"))
+          setDrawerOpen(false);
+      }}
       className={cn(
-        "h-full bg-[#0a0a0a] border-r border-white/5 flex flex-col transition-all duration-300 relative",
-        isExpanded ? "w-60" : "w-14",
+        "h-full shrink-0 bg-[#0a0a0a] border-r border-white/5 flex flex-col transition-all duration-300 relative",
+        isMobile ? "w-full" : isExpanded ? "w-60" : "w-14",
       )}
     >
       <Link
@@ -256,35 +293,36 @@ export function IconNavRail() {
         {/* Top Navigation Items */}
         <div className="space-y-1">
           <NavItem
-            id="walkthrough-search-trigger"
+            id={isMobile ? undefined : "walkthrough-search-trigger"}
             icon={<Search className="w-5 h-5" />}
             label="Search"
             shortcut="⌘K"
             isExpanded={isExpanded}
             isActive={isSearchOpen}
-            onClick={toggleSearch}
+            onClick={handleSearch}
             tooltipLabel="Search"
             tooltipShortcut="Mod+K"
           />
           <NavItem
-            id="walkthrough-new-chat"
+            id={isMobile ? undefined : "walkthrough-new-chat"}
             icon={<MessageSquarePlus className="w-5 h-5" />}
             label="New Chat"
             isExpanded={isExpanded}
             isActive={!currentConversationId && !isSearchOpen && !isSourcesPanelOpen}
             onClick={() => {
+              setDrawerOpen(false);
               void navigate({ to: "/" });
             }}
             tooltipLabel="New Chat"
             tooltipShortcut={`${altKey} + N`}
           />
           <NavItem
-            id="walkthrough-sources-trigger"
+            id={isMobile ? undefined : "walkthrough-sources-trigger"}
             icon={<FolderOpen className="w-5 h-5" />}
             label="Sources"
             isExpanded={isExpanded}
             isActive={isSourcesPanelOpen}
-            onClick={toggleSourcesPanel}
+            onClick={handleSources}
             tooltipLabel="Open Sources"
             tooltipShortcut={`${altKey} + S`}
           />
@@ -486,13 +524,13 @@ export function IconNavRail() {
                       </React.Fragment>
                     ),
                 )}
-              {/* See all link - only show when more than 10 conversations */}
               {isExpanded && conversations.length > 10 && (
                 <button
+                  onClick={handleSearch}
                   className="w-full text-left pl-11 pr-3 py-1.5 text-[12px] text-white/40 hover:text-white/60 transition-colors"
                   type="button"
                 >
-                  See all
+                  Search conversations
                 </button>
               )}
             </>
@@ -503,13 +541,14 @@ export function IconNavRail() {
       {/* Bottom Section */}
       <div className="p-2 border-t border-white/5">
         {/* User Avatar with Account Menu */}
-        {/* User Avatar with Account Menu */}
         <div className="relative">
           <button
             ref={accountButtonRef}
-            onClick={handleAccountMouseEnter}
-            onMouseEnter={handleAccountMouseEnter}
-            onMouseLeave={handleAccountMouseLeave}
+            onClick={
+              isMobile ? () => setShowAccountMenu(!showAccountMenu) : handleAccountMouseEnter
+            }
+            onMouseEnter={isMobile ? undefined : handleAccountMouseEnter}
+            onMouseLeave={isMobile ? undefined : handleAccountMouseLeave}
             className={cn(
               "flex items-center transition-colors hover:bg-white/5 cursor-pointer",
               isExpanded
@@ -557,10 +596,10 @@ export function IconNavRail() {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 8, scale: 0.95 }}
                 transition={{ duration: 0.12, ease: "easeOut" }}
-                onMouseEnter={handleAccountMouseEnter}
-                onMouseLeave={handleAccountMouseLeave}
+                onMouseEnter={isMobile ? undefined : handleAccountMouseEnter}
+                onMouseLeave={isMobile ? undefined : handleAccountMouseLeave}
                 className={cn(
-                  "absolute bottom-full mb-2 z-[100]",
+                  "absolute bottom-full max-h-[calc(100dvh-5rem)] overflow-y-auto mb-2 z-[100]",
                   isExpanded ? "left-0 right-0" : "left-0",
                 )}
               >
@@ -568,7 +607,7 @@ export function IconNavRail() {
                   <AccountMenu
                     onClose={() => setShowAccountMenu(false)}
                     onLogout={handleLogout}
-                    onSettingsOpen={() => setIsSettingsModalOpen(true)}
+                    onSettingsOpen={openSettings}
                   />
                 </div>
               </motion.div>
@@ -578,9 +617,9 @@ export function IconNavRail() {
 
         {/* Expand/Collapse Toggle */}
         <button
-          onClick={() => setToggleSidebar()}
+          onClick={toggleSidebar}
           className={cn(
-            "flex items-center justify-center mt-1 text-white/30 hover:text-white/60 transition-colors hover:bg-white/5 relative group cursor-pointer",
+            "hidden md:flex items-center justify-center mt-1 text-white/30 hover:text-white/60 transition-colors hover:bg-white/5 relative group cursor-pointer",
             isExpanded ? "w-full py-2 rounded-lg" : "w-10 h-10 rounded-full mx-auto",
           )}
           type="button"
@@ -597,7 +636,70 @@ export function IconNavRail() {
           />
         </button>
       </div>
+    </div>
+  );
 
+  return (
+    <>
+      {isMobile ? (
+        <Dialog.Root
+          open={drawerOpen}
+          onOpenChange={(open) => {
+            setDrawerOpen(open);
+            setShowAccountMenu(false);
+          }}
+        >
+          <header
+            data-swipe-panel="chat"
+            className="flex h-14 shrink-0 items-center gap-1 border-b border-white/10 px-2"
+          >
+            <Dialog.Trigger
+              id="walkthrough-new-chat"
+              aria-label="Open navigation"
+              className="grid size-11 place-items-center"
+            >
+              <Menu size={21} />
+            </Dialog.Trigger>
+            <Link to="/" className="mr-auto font-semibold tracking-tight">
+              Samvaad
+            </Link>
+            <button
+              id="walkthrough-search-trigger"
+              aria-label="Search"
+              onClick={handleSearch}
+              className="grid size-11 place-items-center"
+            >
+              <Search size={20} />
+            </button>
+            <button
+              id="walkthrough-sources-trigger"
+              aria-label="Sources"
+              onClick={handleSources}
+              className="grid size-11 place-items-center"
+            >
+              <FolderOpen size={21} />
+            </button>
+          </header>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/65" />
+            <Dialog.Popup
+              data-swipe-panel="sidebar"
+              className="workspace-viewport z-50 w-[min(86vw,20rem)] text-white outline-none transition-transform duration-200 data-[starting-style]:-translate-x-full data-[ending-style]:-translate-x-full motion-reduce:transition-none"
+            >
+              <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+              {rail}
+              <Dialog.Close
+                aria-label="Close navigation"
+                className="absolute right-2 top-1.5 grid size-11 place-items-center"
+              >
+                <X size={20} />
+              </Dialog.Close>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : (
+        rail
+      )}
       {/* Modals */}
       <DeleteConfirmModal
         isOpen={!!deleteTarget}
@@ -613,8 +715,8 @@ export function IconNavRail() {
         isRenaming={isRenaming}
         currentName={renameTarget?.title || ""}
       />
-      <UniversalSearchModal onSettingsOpen={() => setIsSettingsModalOpen(true)} />
+      <UniversalSearchModal onSettingsOpen={openSettings} />
       <SettingsModal isOpen={isSettingsModalOpen} onClose={() => setIsSettingsModalOpen(false)} />
-    </div>
+    </>
   );
 }

@@ -47,7 +47,7 @@ export function Features() {
   return (
     <section id="features" className="mt-20">
       <div className="border-l border-r border-b border-white/10 max-w-[1440px] mx-auto overflow-hidden">
-        <div className="py-24 px-6 md:px-12 text-center">
+        <div className="py-14 md:py-24 px-6 md:px-12 text-center">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
 
@@ -98,7 +98,7 @@ export function Features() {
         initial={{ opacity: 0 }}
         whileInView={{ opacity: 1 }}
         viewport={{ once: true }}
-        className="border-b border-l border-r border-white/10 max-w-[1440px] mx-auto p-20 text-center"
+        className="border-b border-l border-r border-white/10 max-w-[1440px] mx-auto px-5 py-12 md:p-20 text-center"
       >
         <h3 className="text-2xl font-light mb-10 tracking-tight text-white/80">
           Ready to start the <span className="italic">dialogue</span>?

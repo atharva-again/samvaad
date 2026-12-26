@@ -202,8 +202,8 @@ export function WelcomeScreen() {
   ];
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden p-4 md:p-0 bg-background">
-      <canvas ref={canvasRef} className="absolute inset-0 pointer-events-none" />
+    <div className="flex-1 flex flex-col items-center min-h-0 relative overflow-y-auto p-4 md:p-0 bg-background">
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
       <input
         type="file"
@@ -213,12 +213,12 @@ export function WelcomeScreen() {
         onChange={handleFileSelect}
       />
 
-      <div className="relative z-10 flex flex-col items-center text-center max-w-2xl w-full px-4 animate-in fade-in slide-in-from-bottom-4 duration-700">
-        <div className="mb-12 space-y-4">
+      <div className="relative z-10 my-auto shrink-0 flex flex-col items-center text-center max-w-2xl w-full md:px-4 animate-in fade-in slide-in-from-bottom-4 duration-700">
+        <div className="mb-7 md:mb-12 space-y-3">
           <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-primary drop-shadow-sm">
             Samvaad
           </h1>
-          <p className="text-lg md:text-xl text-muted-foreground font-light tracking-wide max-w-lg mx-auto leading-relaxed">
+          <p className="text-base md:text-xl text-muted-foreground font-light tracking-wide max-w-lg mx-auto leading-relaxed">
             Transform your static documents into dynamic conversations
           </p>
         </div>
@@ -232,7 +232,7 @@ export function WelcomeScreen() {
             <div className="h-px flex-1 bg-gradient-to-r from-transparent via-border to-transparent" />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-2 md:gap-4">
             {shortcuts.map((shortcut) => (
               <button
                 key={shortcut.label}
@@ -246,7 +246,7 @@ export function WelcomeScreen() {
                 )}
                 type="button"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 md:gap-3">
                   <shortcut.icon className="w-4 h-4 text-foreground/70 group-hover:text-foreground transition-colors shrink-0" />
                   <span className="text-sm font-medium text-muted-foreground group-hover:text-foreground transition-colors">
                     {shortcut.label}

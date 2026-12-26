@@ -41,7 +41,7 @@ export function Footer() {
       ref={containerRef}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
-      className="fixed bottom-0 left-0 w-full h-[500px] md:h-[600px] z-0 overflow-hidden bg-black flex flex-col justify-between pt-20 pb-10"
+      className="relative md:fixed bottom-0 left-0 w-full min-h-[420px] md:h-[600px] z-0 overflow-hidden bg-black flex flex-col justify-between pt-6 pb-24 md:pt-20 md:pb-10"
     >
       {/* Vignette Background */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_100%,_rgba(255,255,255,0.03),_transparent_70%)] pointer-events-none" />

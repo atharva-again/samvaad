@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from "framer-motion";
+import { uuidv7 } from "uuidv7";
 import {
   AlertTriangle,
   CheckSquare,
-  ChevronLeft,
   Eye,
   EyeOff,
   File,
@@ -31,7 +31,7 @@ import { usePlatform } from "@/hooks/usePlatform";
 import { batchDeleteFiles, deleteFile, renameFile } from "@/lib/api";
 import { filesCache } from "@/lib/cache/filesCache";
 import { useConversationStore } from "@/lib/stores/useConversationStore";
-import { useUIStore } from "@/lib/stores/useUIStore";
+import { isSourceAllowed, useUIStore } from "@/lib/stores/useUIStore";
 
 // Helper function to get icon based on file type
 const getFileIcon = (type: string) => {
@@ -83,7 +83,7 @@ const getTimeAgo = (dateString: string) => {
 };
 
 export function SourcesPanel() {
-  const { isMobile } = usePlatform();
+  const { isMobile, overlaySources } = usePlatform();
   const {
     isSourcesPanelOpen,
     toggleSourcesPanel,
@@ -164,32 +164,45 @@ export function SourcesPanel() {
     if (!hasFetchedSources && isSourcesPanelOpen) void refreshSources();
   }, [isSourcesPanelOpen, hasFetchedSources, refreshSources]);
 
-  // Back button handling for mobile
+  // Only explicit dismissal consumes the panel entry. Resizing or unmounting
+  // should never move the browser to another route.
+  const panelEntry = React.useRef<{ id: string; url: string } | null>(null);
   React.useEffect(() => {
-    if (!isMobile || !isSourcesPanelOpen) return;
-
-    // Push a state so back button doesn't leave the page
-    window.history.pushState({ panel: "sources" }, "");
+    if (!isSourcesPanelOpen) {
+      const entry = panelEntry.current;
+      if (
+        entry &&
+        window.history.state?.sourcesEntry === entry.id &&
+        window.location.href === entry.url
+      ) {
+        window.history.back();
+      }
+      panelEntry.current = null;
+      return;
+    }
+    if (isMobile && !panelEntry.current) {
+      panelEntry.current = {
+        id: uuidv7(),
+        url: window.location.href,
+      };
+      window.history.pushState(
+        { ...window.history.state, sourcesEntry: panelEntry.current.id },
+        "",
+      );
+    }
+    if (!panelEntry.current) return;
 
     const handlePopState = () => {
-      // If user presses back, close the panel
+      panelEntry.current = null;
       setSourcesPanelOpen(false);
     };
-
     window.addEventListener("popstate", handlePopState);
-
-    return () => {
-      window.removeEventListener("popstate", handlePopState);
-      // If we're closing manually (not via popstate), we might want to revert the history?
-      // Checking this reliably is tricky, so we'll leave the history entry for now safety.
-    };
+    return () => window.removeEventListener("popstate", handlePopState);
   }, [isSourcesPanelOpen, isMobile, setSourcesPanelOpen]);
 
   const handleUploadClick = () => {
     fileInputRef.current?.click();
   };
-
-  // processFiles and handleReplaceDuplicates now come from useFileProcessor
 
   // --- DRAG & DROP LOGIC ---
   const dragCounter = React.useRef(0);
@@ -237,16 +250,16 @@ export function SourcesPanel() {
   );
 
   React.useEffect(() => {
-    window.addEventListener("dragenter", handleDragEnter as unknown as EventListener);
-    window.addEventListener("dragleave", handleDragLeave as unknown as EventListener);
-    window.addEventListener("dragover", handleDragOver as unknown as EventListener);
-    window.addEventListener("drop", handleDrop as unknown as EventListener);
+    window.addEventListener("dragenter", handleDragEnter);
+    window.addEventListener("dragleave", handleDragLeave);
+    window.addEventListener("dragover", handleDragOver);
+    window.addEventListener("drop", handleDrop);
 
     return () => {
-      window.removeEventListener("dragenter", handleDragEnter as unknown as EventListener);
-      window.removeEventListener("dragleave", handleDragLeave as unknown as EventListener);
-      window.removeEventListener("dragover", handleDragOver as unknown as EventListener);
-      window.removeEventListener("drop", handleDrop as unknown as EventListener);
+      window.removeEventListener("dragenter", handleDragEnter);
+      window.removeEventListener("dragleave", handleDragLeave);
+      window.removeEventListener("dragover", handleDragOver);
+      window.removeEventListener("drop", handleDrop);
     };
   }, [handleDragEnter, handleDragLeave, handleDragOver, handleDrop]);
 
@@ -328,7 +341,7 @@ export function SourcesPanel() {
       {/* Duplicate Confirmation Modal */}
       <AnimatePresence>
         {showDuplicateModal && (
-          <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
+          <div className="workspace-viewport z-[150] flex items-center justify-center p-4">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -340,7 +353,7 @@ export function SourcesPanel() {
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="relative bg-[#0A0A0A] border border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl"
+              className="relative bg-[#0A0A0A] border border-white/10 rounded-2xl w-full max-w-md max-h-full overflow-y-auto shadow-2xl"
             >
               <div className="p-6">
                 <div className="flex flex-col items-center text-center gap-4">
@@ -403,42 +416,23 @@ export function SourcesPanel() {
         )}
       </AnimatePresence>
 
-      {/* Persistent Toggle (Visible when closed) - Mobile only */}
-      <AnimatePresence>
-        {!isSourcesPanelOpen && isMobile && (
-          <motion.div
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 20 }}
-            className="fixed right-0 top-1/2 -translate-y-1/2 z-30"
-          >
-            <button
-              onClick={toggleSourcesPanel}
-              className="h-12 w-1.5 bg-white/10 hover:bg-white/20 backdrop-blur-md rounded-l-full cursor-pointer transition-all duration-300 hover:w-6 flex items-center justify-center group overflow-visible relative border-none bg-transparent"
-              type="button"
-            >
-              <ChevronLeft className="w-3 h-3 text-white/50 group-hover:text-white opacity-0 group-hover:opacity-100 transition-all duration-300 relative z-10" />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       <AnimatePresence mode="wait">
         {isSourcesPanelOpen && (
           <motion.div
-            initial={isMobile ? { x: "100%", opacity: 1 } : { width: 0, opacity: 0 }}
-            animate={isMobile ? { x: 0, opacity: 1 } : { width: 420, opacity: 1 }}
-            exit={isMobile ? { x: "100%", opacity: 1 } : { width: 0, opacity: 0 }}
+            data-swipe-panel="sources"
+            initial={overlaySources ? { x: "100%", opacity: 1 } : { width: 0, opacity: 0 }}
+            animate={overlaySources ? { x: 0, opacity: 1 } : { width: 420, opacity: 1 }}
+            exit={overlaySources ? { x: "100%", opacity: 1 } : { width: 0, opacity: 0 }}
             transition={{
               type: "spring",
               stiffness: 300,
               damping: 30,
               mass: 0.8,
             }}
-            className="fixed top-[60px] left-0 bottom-0 w-full md:static md:h-full border-l border-white/5 bg-[#050505] md:bg-[#050505]/80 backdrop-blur-3xl flex flex-col shrink-0 overflow-hidden z-50 md:z-40 shadow-2xl"
+            className="fixed top-[var(--workspace-top,0px)] h-[var(--workspace-height,100dvh)] right-0 w-full md:w-[420px] xl:static xl:h-full border-l border-white/5 bg-[#050505] xl:bg-[#050505]/80 backdrop-blur-3xl flex flex-col shrink-0 overflow-hidden z-50 md:z-40 shadow-2xl"
           >
             <div
-              className={`w-full md:w-[420px] flex flex-col h-full bg-gradient-to-b from-white/[0.02] to-transparent transition-colors duration-300`}
+              className={`w-full md:w-[420px] flex flex-col h-full overflow-y-auto overscroll-contain bg-gradient-to-b from-white/[0.02] to-transparent transition-colors duration-300`}
             >
               {/* Hidden Input */}
               <input
@@ -450,18 +444,19 @@ export function SourcesPanel() {
               />
 
               {/* Header */}
-              <div className="flex items-center justify-between px-6 md:px-8 py-6 md:py-8">
+              <div className="flex items-center justify-between px-4 md:px-8 py-3 md:py-6">
                 <div>
                   <h2 className="text-xl font-medium text-white tracking-tight flex items-center gap-2">
                     Sources
                   </h2>
-                  <p className="text-sm text-text-secondary mt-1 font-light tracking-wide">
+                  <p className="hidden sm:block text-sm text-text-secondary mt-1 font-light tracking-wide">
                     See and Manage Context Sources
                   </p>
                 </div>
                 <Button
                   size="icon"
                   variant="ghost"
+                  aria-label="Close sources"
                   onClick={toggleSourcesPanel}
                   className="text-text-secondary hover:text-white hover:bg-white/5 rounded-full w-10 h-10 transition-all duration-300"
                 >
@@ -470,12 +465,12 @@ export function SourcesPanel() {
               </div>
 
               {/* Tab Buttons */}
-              <div className="px-6 md:px-8 pb-4">
+              <div className="px-4 md:px-8 pb-3">
                 <div className="flex bg-white/5 rounded-xl p-1 border border-white/5">
                   <button
                     id="walkthrough-kb-tab"
                     onClick={() => setSourcesPanelTab("knowledge-base")}
-                    className={`flex-1 py-2 px-3 text-sm font-medium rounded-lg transition-all duration-200 cursor-pointer ${
+                    className={`flex-1 min-h-11 py-2 px-1 text-sm font-medium rounded-lg transition-all duration-200 cursor-pointer ${
                       sourcesPanelTab === "knowledge-base"
                         ? "bg-white/10 text-white"
                         : "text-text-secondary hover:text-white"
@@ -487,7 +482,7 @@ export function SourcesPanel() {
                   <button
                     id="walkthrough-citations-tab"
                     onClick={() => setSourcesPanelTab("citations")}
-                    className={`flex-1 py-2 px-3 text-sm font-medium rounded-lg transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`flex-1 min-h-11 py-2 px-1 text-sm font-medium rounded-lg transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer ${
                       sourcesPanelTab === "citations"
                         ? "bg-white/10 text-white"
                         : "text-text-secondary hover:text-white"
@@ -506,7 +501,7 @@ export function SourcesPanel() {
 
               {/* Search (only for Knowledge Base tab) */}
               {sourcesPanelTab === "knowledge-base" && (
-                <div className="px-6 md:px-8 pb-6">
+                <div className="px-4 md:px-8 pb-3">
                   <div className="relative group">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-secondary/50 group-focus-within:text-white transition-colors" />
                     <input
@@ -525,9 +520,9 @@ export function SourcesPanel() {
               {/* Tab Content */}
               {sourcesPanelTab === "knowledge-base" ? (
                 /* Knowledge Base Tab - File List */
-                <div className="flex-1 overflow-y-auto px-4 md:px-6 pb-6 space-y-2 custom-scrollbar">
+                <div className="flex-1 min-h-36 overflow-y-auto wrap-anywhere px-4 md:px-6 pb-6 space-y-2 custom-scrollbar">
                   {/* Header with Selection Mode Toggle */}
-                  <div className="flex items-center justify-between px-2 pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-medium text-text-secondary/60 uppercase tracking-widest">
                         Active Sources
@@ -559,7 +554,7 @@ export function SourcesPanel() {
                                 clearSourceSelection();
                                 toast.success("Selected sources enabled for RAG");
                               }}
-                              className="h-7 w-7 text-white/70 hover:text-white hover:bg-white/10 rounded-lg"
+                              className="size-10 md:size-7 text-white/70 hover:text-white hover:bg-white/10 rounded-lg"
                             >
                               <Eye className="w-3.5 h-3.5" />
                             </Button>
@@ -580,7 +575,7 @@ export function SourcesPanel() {
                                 clearSourceSelection();
                                 toast.success("Selected sources disabled for RAG");
                               }}
-                              className="h-7 w-7 text-white/70 hover:text-white hover:bg-white/10 rounded-lg"
+                              className="size-10 md:size-7 text-white/70 hover:text-white hover:bg-white/10 rounded-lg"
                             >
                               <EyeOff className="w-3.5 h-3.5" />
                             </Button>
@@ -593,7 +588,7 @@ export function SourcesPanel() {
                                 ? clearSourceSelection
                                 : selectAllSources
                             }
-                            className="h-7 px-2 text-xs text-text-secondary hover:text-white"
+                            className="h-10 md:h-7 px-2 text-xs text-text-secondary hover:text-white"
                           >
                             {selectedSourceIds.size === filteredSources.length
                               ? "Deselect All"
@@ -602,6 +597,7 @@ export function SourcesPanel() {
                           <Button
                             size="icon"
                             variant="ghost"
+                            aria-label="Delete selected sources"
                             disabled={isBatchDeleting}
                             onClick={async () => {
                               const ids = Array.from(selectedSourceIds);
@@ -624,7 +620,7 @@ export function SourcesPanel() {
                                 setIsBatchDeleting(false);
                               }
                             }}
-                            className="h-7 w-7 text-red-400 hover:text-red-300 hover:bg-red-500/20"
+                            className="size-10 md:size-7 text-red-400 hover:text-red-300 hover:bg-red-500/20"
                           >
                             {isBatchDeleting ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -671,13 +667,13 @@ export function SourcesPanel() {
                     filteredSources.map((file) => {
                       const idStr = String(file.id);
                       const isSelected = selectedSourceIds.has(idStr);
-                      const isAllowed = allowedSourceIds === null || allowedSourceIds.has(idStr);
+                      const isAllowed = isSourceAllowed(allowedSourceIds, idStr);
                       const isEditing = editingId === idStr;
 
                       return (
                         <div
                           key={file.id}
-                          className={`group relative flex items-center gap-3 p-4 rounded-2xl border transition-all duration-300 cursor-pointer ${
+                          className={`group relative flex items-center gap-2 p-2 md:gap-3 md:p-4 rounded-2xl border transition-all duration-300 cursor-pointer ${
                             isSelected
                               ? "bg-accent/5 border-accent/20"
                               : !isAllowed
@@ -740,7 +736,7 @@ export function SourcesPanel() {
                           </div>
 
                           {/* Info */}
-                          <div className="flex-1 min-w-0 flex flex-col gap-0.5 pr-2 group-hover:pr-28 transition-[padding] duration-200">
+                          <div className="flex-1 min-w-0 flex flex-col gap-0.5 pr-2 md:group-hover:pr-28 pointer-coarse:group-hover:pr-2 transition-[padding] duration-200">
                             {isEditing ? (
                               <div className="flex items-center">
                                 <input
@@ -797,7 +793,7 @@ export function SourcesPanel() {
                                 )}
                               </div>
                             )}
-                            <div className="flex items-center gap-2 text-xs text-text-secondary/70 group-hover:opacity-0 transition-opacity font-mono whitespace-nowrap overflow-hidden">
+                            <div className="flex items-center gap-2 text-xs text-text-secondary/70 md:group-hover:opacity-0 pointer-coarse:group-hover:opacity-100 transition-opacity font-mono whitespace-nowrap overflow-hidden">
                               {file.status === "uploading" ? (
                                 <span className="text-blue-400 flex items-center gap-1">
                                   Uploading...
@@ -815,8 +811,8 @@ export function SourcesPanel() {
                           </div>
 
                           {/* Actions (visible when no selections) */}
-                          {selectedSourceIds.size === 0 && (
-                            <div className="flex items-center gap-1 opacity-100 md:opacity-0 group-hover:opacity-100 transition-all duration-300 absolute right-4">
+                          {selectedSourceIds.size === 0 && !isEditing && (
+                            <div className="flex items-center gap-0 md:gap-1 shrink-0 md:absolute right-4 md:opacity-0 pointer-coarse:static pointer-coarse:opacity-100 group-hover:opacity-100 focus-within:opacity-100 transition-all duration-300">
                               {/* RAG Toggle Button */}
                               <TooltipWrapper
                                 label={isAllowed ? "Disable source" : "Enable source"}
@@ -829,7 +825,8 @@ export function SourcesPanel() {
                                     e.stopPropagation();
                                     toggleAllowedSource(idStr);
                                   }}
-                                  className={`h-8 w-8 rounded-lg ${
+                                  aria-label={isAllowed ? "Disable source" : "Enable source"}
+                                  className={`size-10 md:size-8 rounded-lg ${
                                     isAllowed
                                       ? "text-white opacity-100"
                                       : "text-white/40 hover:text-white"
@@ -856,7 +853,8 @@ export function SourcesPanel() {
                                   setEditingName(baseName);
                                   setEditingExtension(extension);
                                 }}
-                                className="h-8 w-8 text-text-secondary hover:text-white hover:bg-white/10 rounded-lg"
+                                aria-label="Rename source"
+                                className="size-10 md:size-8 text-text-secondary hover:text-white hover:bg-white/10 rounded-lg"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </Button>
@@ -890,7 +888,8 @@ export function SourcesPanel() {
                                     });
                                   }
                                 }}
-                                className="h-8 w-8 text-text-secondary hover:text-red-400 hover:bg-red-500/10 rounded-lg"
+                                aria-label="Delete source"
+                                className="size-10 md:size-8 text-text-secondary hover:text-red-400 hover:bg-red-500/10 rounded-lg"
                               >
                                 {deletingIds.has(idStr) ? (
                                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -909,7 +908,7 @@ export function SourcesPanel() {
                 /* Citations Tab - RAG Chunks */
                 <div
                   ref={citationsContainerRef}
-                  className="flex-1 overflow-y-auto px-4 md:px-6 pb-6 space-y-3 custom-scrollbar"
+                  className="flex-1 min-h-36 overflow-y-auto wrap-anywhere px-4 md:px-6 pb-6 space-y-3 custom-scrollbar"
                 >
                   {currentCitations.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-12 gap-3 text-center">
@@ -925,14 +924,14 @@ export function SourcesPanel() {
                     </div>
                   ) : (
                     <>
-                      <div className="flex items-center justify-between px-2 pb-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2">
                         <span className="text-xs font-medium text-text-secondary/60 uppercase tracking-widest">
                           Retrieved Chunks
                         </span>
                       </div>
                       <AnimatePresence mode="popLayout">
                         {/* Sort citations: hovered one goes to top, BUT NOT if hovering from panel (avoids race condition) */}
-                        {[...currentCitations]
+                        {currentCitations
                           .map((citation, originalIndex) => ({
                             citation,
                             originalIndex,
@@ -954,6 +953,10 @@ export function SourcesPanel() {
                           })
                           .map(({ citation, originalIndex }) => {
                             const isHovered = hoveredCitationIndex === originalIndex;
+                            const extra = citation.metadata?.extra;
+                            const title = extra?.breadcrumbs?.length
+                              ? [citation.filename, ...extra.breadcrumbs].join(" / ")
+                              : citation.filename;
 
                             return (
                               <motion.div
@@ -996,24 +999,10 @@ export function SourcesPanel() {
                                       </span>
                                       <div className="relative group flex-1 min-w-0">
                                         <h4 className="text-sm font-medium text-white/90 truncate leading-none">
-                                          {(citation as any).metadata?.extra?.breadcrumbs?.length >
-                                          0
-                                            ? [
-                                                citation.filename,
-                                                ...(citation as any).metadata.extra.breadcrumbs,
-                                              ].join(" / ")
-                                            : citation.filename}
+                                          {title}
                                         </h4>
                                         <ActionTooltip
-                                          label={
-                                            (citation as any).metadata?.extra?.breadcrumbs?.length >
-                                            0
-                                              ? [
-                                                  citation.filename,
-                                                  ...(citation as any).metadata.extra.breadcrumbs,
-                                                ].join(" / ")
-                                              : citation.filename
-                                          }
+                                          label={title}
                                           side="bottom"
                                           className="mt-1 pointer-events-none duration-0 whitespace-normal max-w-[450px] text-center leading-snug"
                                         />
@@ -1024,10 +1013,10 @@ export function SourcesPanel() {
                                   {/* Bottom Row: Badges (Monochromatic) */}
                                   <div className="flex items-center gap-2 text-[10px] text-white/50 font-mono min-w-0 overflow-visible">
                                     {/* Page Badge */}
-                                    {(citation as any).metadata?.extra?.page_number && (
+                                    {extra?.page_number && (
                                       <div className="relative group flex items-center">
                                         <span className="bg-white/5 text-white/60 px-1.5 py-0.5 rounded border border-white/5 whitespace-nowrap">
-                                          Pg {(citation as any).metadata.extra.page_number}
+                                          Pg {extra.page_number}
                                         </span>
                                         <ActionTooltip
                                           label="Page in source document"
@@ -1052,8 +1041,7 @@ export function SourcesPanel() {
                                     )}
 
                                     {/* Type Badge */}
-                                    {(citation as any).metadata?.extra?.content_type ===
-                                      "table" && (
+                                    {extra?.content_type === "table" && (
                                       <span className="bg-white/5 text-white/60 px-1.5 py-0.5 rounded border border-white/5 flex items-center gap-1 whitespace-nowrap">
                                         <FileSpreadsheet className="w-3 h-3" /> Table
                                       </span>
@@ -1079,13 +1067,13 @@ export function SourcesPanel() {
               )}
 
               {/* Footer */}
-              <div className={`px-6 pt-6 relative ${isMobile ? "pb-[150px] pb-safe" : "pb-11"}`}>
+              <div className="px-4 py-3 md:p-6 relative shrink-0">
                 {/* Gradient Fade */}
                 <div className="absolute top-0 left-0 right-0 h-12 -mt-12 bg-gradient-to-t from-[#050505] to-transparent pointer-events-none" />
 
                 <Button
                   onClick={handleUploadClick}
-                  className="w-full h-14 bg-white text-black hover:bg-white/90 hover:scale-[1.01] transition-all duration-300 rounded-2xl font-semibold text-base shadow-[0_0_20px_rgba(255,255,255,0.1)] flex items-center justify-center gap-2 group relative"
+                  className="w-full h-12 md:h-14 bg-white text-black hover:bg-white/90 hover:scale-[1.01] transition-all duration-300 rounded-2xl font-semibold text-base shadow-[0_0_20px_rgba(255,255,255,0.1)] flex items-center justify-center gap-2 group relative"
                 >
                   <span className="text-xl leading-none font-light">+</span> Add Source
                   <ActionTooltip label="Add Source" shortcut="Alt+A" side="top" />

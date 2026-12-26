@@ -46,7 +46,7 @@ export function ConversationItem({
     onMenuOpenChange?.(open);
   };
 
-  const handleClick = (e: React.MouseEvent) => {
+  const handleClick = (e: React.SyntheticEvent) => {
     if (isSelectMode) {
       e.preventDefault();
       e.stopPropagation();
@@ -63,7 +63,7 @@ export function ConversationItem({
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          handleClick(e as unknown as React.MouseEvent);
+          handleClick(e);
         }
       }}
       role="button"
@@ -74,7 +74,7 @@ export function ConversationItem({
         params={{ id: conversation.id }}
         onClick={(e) => isSelectMode && e.preventDefault()}
         className={cn(
-          "flex items-center text-left py-1.5 text-[13px] truncate transition-colors cursor-pointer",
+          "flex items-center max-md:min-h-11 max-md:pr-12 text-left py-1.5 text-[13px] truncate transition-colors cursor-pointer",
           // Layout adaptations for select mode
           isInsidePopover
             ? "w-[calc(100%-8px)] mx-1 px-2 rounded-md"
@@ -109,11 +109,14 @@ export function ConversationItem({
         <DropdownMenu onOpenChange={handleOpenChange}>
           <DropdownMenuTrigger asChild>
             <button
+              aria-label={`Actions for ${conversation.title}`}
               onClick={(e) => e.stopPropagation()}
               className={cn(
-                "absolute top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-md transition-opacity outline-none",
+                "max-md:size-11 pointer-coarse:size-10 absolute top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-md transition-opacity outline-none",
                 isInsidePopover ? "right-2" : "right-1",
-                isHovered || showMenu ? "opacity-100" : "opacity-0",
+                isHovered || showMenu
+                  ? "opacity-100"
+                  : "opacity-0 max-md:opacity-100 pointer-coarse:opacity-100",
                 "hover:bg-white/10 text-white/50 hover:text-white cursor-pointer",
               )}
               type="button"

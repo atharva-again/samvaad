@@ -23,6 +23,7 @@ interface InputBarState {
   errorMessage: string;
   voiceDuration: number;
   isPTTActive: boolean;
+  micMuted: boolean;
   currentRoomUrl: string | null;
 
   // Actions - Mode
@@ -59,6 +60,25 @@ interface InputBarState {
   syncFromGlobalSettings: (globalStrictMode: boolean, globalPersona: string) => void;
 }
 
+export function isVoiceComposerVisible({ mode, hasInteracted }: InputBarState) {
+  return mode === "voice" && hasInteracted;
+}
+
+export function hasLiveVoiceSession({ isSessionActive, isConnecting }: InputBarState) {
+  return isSessionActive || isConnecting;
+}
+
+const idleSession = {
+  isSessionActive: false,
+  isConnecting: false,
+  voiceState: "listening",
+  errorMessage: "",
+  voiceDuration: 0,
+  isPTTActive: false,
+  micMuted: false,
+  currentRoomUrl: null,
+} as const;
+
 export const useInputBarStore = create<InputBarState>()(
   persist(
     (set) => ({
@@ -74,14 +94,7 @@ export const useInputBarStore = create<InputBarState>()(
       enableTTS: true,
       outputVolume: 1.0,
 
-      // Voice Session State
-      isSessionActive: false,
-      isConnecting: false,
-      voiceState: "listening",
-      errorMessage: "",
-      voiceDuration: 0,
-      isPTTActive: false,
-      currentRoomUrl: null,
+      ...idleSession,
 
       // Actions - Mode
       setMode: (mode) => set({ mode }),
@@ -114,37 +127,20 @@ export const useInputBarStore = create<InputBarState>()(
           voiceState: "listening",
           errorMessage: "",
         }),
-      endSession: () =>
-        set({
-          isSessionActive: false,
-          isConnecting: false,
-          voiceDuration: 0,
-          voiceState: "listening",
-          errorMessage: "",
-          isPTTActive: false,
-          currentRoomUrl: null,
-        }),
+      endSession: () => set(idleSession),
       setError: (errorMessage) =>
         set({
           voiceState: "error",
           errorMessage,
           isConnecting: false,
+          isSessionActive: false,
         }),
       clearError: () =>
         set({
           voiceState: "listening",
           errorMessage: "",
         }),
-      resetVoiceSession: () =>
-        set({
-          isSessionActive: false,
-          isConnecting: false,
-          voiceState: "listening",
-          errorMessage: "",
-          voiceDuration: 0,
-          isPTTActive: false,
-          currentRoomUrl: null,
-        }),
+      resetVoiceSession: () => set(idleSession),
 
       // Settings sync action
       syncFromGlobalSettings: (globalStrictMode: boolean, globalPersona: string) =>

@@ -530,6 +530,8 @@ export const useConversationStore = create<ConversationState>()(
           return conversationId;
         }
         const newId = await get().createConversation(title, mode, conversationId);
+        // Navigation can replace the pending chat while the create request is in flight.
+        if (get().pendingConversationId !== state.pendingConversationId) return newId;
         set({
           currentConversationId: newId,
           pendingConversationId: null,

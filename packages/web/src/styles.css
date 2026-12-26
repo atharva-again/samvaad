@@ -208,12 +208,66 @@ body {
 }
 
 @layer base {
+  button:enabled:not([aria-disabled="true"]),
+  [role="button"]:not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
   * {
     @apply border-border outline-ring/50;
   }
 
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+@keyframes voice-wave {
+  from {
+    transform: scaleY(0.35);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .voice-wave {
+    animation: voice-wave 650ms ease-in-out infinite alternate;
+  }
+}
+
+/* Keep vertical scroll and zoom native; reserve horizontal gestures for panels.
+   Touch-action is resolved only up to the nearest scrolling ancestor. */
+@media (width < 48rem) {
+  [data-swipe-panel],
+  [data-swipe-panel] .overflow-y-auto {
+    touch-action: pan-y pinch-zoom;
+    overscroll-behavior-x: contain;
+  }
+
+  [data-swipe-panel] .prose {
+    user-select: none;
+  }
+}
+
+.workspace-viewport {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--workspace-top, 0px);
+  height: var(--workspace-height, 100dvh);
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  /* Keep focus from zooming the page on iOS. */
+  input:not([type="range"]),
+  textarea,
+  select {
+    font-size: max(16px, 1rem);
+  }
+
+  kbd {
+    display: none !important;
   }
 }
 
