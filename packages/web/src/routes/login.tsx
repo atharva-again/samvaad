@@ -19,7 +19,7 @@ export default function LoginPage() {
   if (isLoading) return null;
 
   return (
-    <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-2">
+    <div className="min-h-dvh w-full grid grid-cols-1 lg:grid-cols-2">
       <div className="order-2 lg:order-1 h-full">
         <LoginForm />
       </div>

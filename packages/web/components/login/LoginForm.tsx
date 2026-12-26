@@ -35,7 +35,7 @@ export const LoginForm = () => {
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 1, ease: "easeOut" }}
-        className="relative z-20 text-center max-w-md w-full px-4"
+        className="relative z-20 text-center max-w-md w-full sm:px-4"
       >
         <h1 className="font-playfair text-5xl sm:text-6xl md:text-8xl text-white tracking-tight leading-none mb-6">
           Samvaad
@@ -52,7 +52,7 @@ export const LoginForm = () => {
           <button
             type="button"
             onClick={signInWithGoogle}
-            className="w-full group relative flex items-center justify-center gap-3 px-6 py-4 bg-white text-black rounded-xl font-medium transition-all hover:bg-gray-100 hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-white/5 cursor-pointer"
+            className="w-full group relative flex items-center justify-center gap-3 px-3 sm:px-6 py-4 bg-white text-black rounded-xl font-medium transition-all hover:bg-gray-100 hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-white/5 cursor-pointer"
           >
             <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
               <title>Google logo</title>

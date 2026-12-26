@@ -7,7 +7,7 @@ export default function AuthErrorPage() {
   const errorDescription = searchParams.get("error_description");
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-black text-white p-4">
+    <div className="flex flex-col items-center justify-center min-h-dvh wrap-anywhere bg-black text-white p-4">
       <div className="max-w-md w-full p-8 bg-zinc-900 rounded-xl border border-zinc-800 space-y-6">
         <h1 className="text-2xl font-bold text-red-500">Authentication Error</h1>
 
