@@ -1,13 +1,11 @@
 "use client";
 
-import { Mic, Settings, Speaker, Volume2 } from "lucide-react";
-import type React from "react";
+import { Settings, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useAudioDevices } from "@/hooks/useAudioDevices";
+import { VoiceDeviceSelectors } from "./VoiceDeviceSelectors";
 import { useInputBarStore } from "@/lib/stores/useInputBarStore";
 import { cn } from "@/lib/utils";
-import { useLiveKitClient } from "@/components/providers/LiveKitProvider";
 
 interface VoiceSettingsProps {
   className?: string;
@@ -16,25 +14,7 @@ interface VoiceSettingsProps {
 
 export function VoiceSettings({ className, sideOffset = 24 }: VoiceSettingsProps) {
   const { outputVolume, setOutputVolume } = useInputBarStore();
-  const liveKitClient = useLiveKitClient();
-  const { mics, speakers, selectedMic, selectedSpeakerId, updateMic, setSelectedSpeakerId } =
-    useAudioDevices();
-
-  const handleMicChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    updateMic(e.target.value);
-  };
-
-  const handleSpeakerChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    setSelectedSpeakerId(e.target.value);
-  };
-
-  const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const vol = parseFloat(e.target.value);
-    setOutputVolume(vol);
-    liveKitClient?.setOutputVolume(vol);
-  };
-
-  const getVolumePercentage = () => Math.round(outputVolume * 100);
+  const volumePercentage = Math.round(outputVolume * 100);
 
   return (
     <Popover>
@@ -62,53 +42,7 @@ export function VoiceSettings({ className, sideOffset = 24 }: VoiceSettingsProps
             Voice Settings
           </div>
 
-          {/* Microphone Selector */}
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-text-secondary flex items-center gap-2">
-              <Mic className="w-3.5 h-3.5" /> Microphone
-            </div>
-            <select
-              id="microphone-select"
-              value={selectedMic?.deviceId || ""}
-              onChange={handleMicChange}
-              className="w-full text-sm bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:ring-1 focus:ring-accent focus:border-accent cursor-pointer hover:bg-white/10 transition-colors"
-            >
-              {mics.length === 0 ? (
-                <option value="">No microphones found</option>
-              ) : (
-                mics.map((mic) => (
-                  <option key={mic.deviceId} value={mic.deviceId} className="bg-neutral-900">
-                    {mic.label || `Microphone ${mic.deviceId.slice(0, 8)}...`}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          {/* Speaker Selector */}
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-text-secondary flex items-center gap-2">
-              <Speaker className="w-3.5 h-3.5" /> Output Device
-            </div>
-            <select
-              id="speaker-select"
-              value={selectedSpeakerId}
-              onChange={handleSpeakerChange}
-              className="w-full text-sm bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:ring-1 focus:ring-accent focus:border-accent cursor-pointer hover:bg-white/10 transition-colors"
-            >
-              {speakers.length === 0 ? (
-                <option value="">No speakers found</option>
-              ) : (
-                speakers.map((spk) => (
-                  <option key={spk.deviceId} value={spk.deviceId} className="bg-neutral-900">
-                    {spk.label || `Speaker ${spk.deviceId.slice(0, 5)}`}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          {/* Divider */}
+          <VoiceDeviceSelectors compact={false} />
           <div className="border-t border-white/10" />
 
           {/* Volume Slider */}
@@ -118,7 +52,7 @@ export function VoiceSettings({ className, sideOffset = 24 }: VoiceSettingsProps
                 <Volume2 className="w-3.5 h-3.5" /> Output Volume
               </span>
               <span className="text-white font-semibold bg-white/10 px-2 py-0.5 rounded-md text-xs">
-                {getVolumePercentage()}%
+                {volumePercentage}%
               </span>
             </div>
 
@@ -127,7 +61,7 @@ export function VoiceSettings({ className, sideOffset = 24 }: VoiceSettingsProps
               <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-r from-accent/80 to-accent rounded-full transition-all duration-150"
-                  style={{ width: `${getVolumePercentage()}%` }}
+                  style={{ width: `${volumePercentage}%` }}
                 />
               </div>
               <input
@@ -137,12 +71,12 @@ export function VoiceSettings({ className, sideOffset = 24 }: VoiceSettingsProps
                 max="1"
                 step="0.01"
                 value={outputVolume}
-                onChange={handleVolumeChange}
+                onChange={(event) => setOutputVolume(event.currentTarget.valueAsNumber)}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               />
               <div
                 className="absolute top-1/2 -translate-y-1/2 w-4 h-4 bg-white rounded-full shadow-lg border-2 border-accent pointer-events-none transition-all duration-150 group-hover:scale-110"
-                style={{ left: `calc(${getVolumePercentage()}% - 8px)` }}
+                style={{ left: `calc(${volumePercentage}% - 8px)` }}
               />
             </div>
 
@@ -152,10 +86,7 @@ export function VoiceSettings({ className, sideOffset = 24 }: VoiceSettingsProps
                 <button
                   type="button"
                   key={preset}
-                  onClick={() => {
-                    setOutputVolume(preset);
-                    liveKitClient?.setOutputVolume(preset);
-                  }}
+                  onClick={() => setOutputVolume(preset)}
                   className={cn(
                     "flex-1 py-1.5 rounded-md text-xs font-medium transition-all",
                     Math.abs(outputVolume - preset) < 0.05
