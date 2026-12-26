@@ -23,7 +23,7 @@ interface Position {
 }
 
 function calculateTooltipPosition(target: Position, viewport: { width: number; height: number }) {
-  const tooltipWidth = 320;
+  const tooltipWidth = Math.min(320, viewport.width - 40);
   const tooltipHeight = 180;
   const padding = 20;
 
@@ -38,7 +38,7 @@ function calculateTooltipPosition(target: Position, viewport: { width: number; h
   let tooltipY: number;
   let arrowDirection: "left" | "right" | "top" | "bottom";
 
-  if (isInCenterX) {
+  if (isInCenterX || viewport.width < 768) {
     // For center elements, prefer top/bottom placement
     tooltipX = targetCenterX - tooltipWidth / 2;
 
@@ -222,7 +222,13 @@ export function ScribbleOverlay({
           exit={{ opacity: 0, scale: 0.96 }}
           transition={{ type: "spring", stiffness: 300, damping: 30 }}
           className="absolute pointer-events-auto"
-          style={{ left: tooltip.x, top: tooltip.y, width: 320 }}
+          style={{
+            left: tooltip.x,
+            top: tooltip.y,
+            width: Math.min(320, viewport.width - 40),
+            maxHeight: viewport.height - tooltip.y - 12,
+            overflowY: "auto",
+          }}
         >
           <div
             className="rounded-2xl p-5"

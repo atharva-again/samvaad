@@ -88,7 +88,7 @@ export function ActionTooltip({
       className={cn(
         "absolute bg-black/90 text-white text-xs font-medium px-3 py-1.5 rounded-lg",
         "transition-all duration-300 pointer-events-none whitespace-nowrap",
-        "flex items-center gap-2 border border-white/10 shadow-xl z-50",
+        "flex max-md:sr-only pointer-coarse:sr-only items-center gap-2 border border-white/10 shadow-xl z-50",
         useHoverState ? jsPositionStyles[side] : positionStyles[side],
         visibilityClass,
         className,

@@ -7,7 +7,7 @@ import { useUIStore } from "@/lib/stores/useUIStore";
 import { ScribbleOverlay } from "./ScribbleOverlay";
 
 // Steps ordered for linear flow (sidebar top→bottom, then center input)
-const getSteps = (isMac: boolean) => {
+const getSteps = (isMac: boolean, isMobile: boolean) => {
   const alt = isMac ? "⌥" : "Alt";
   const cmd = isMac ? "⌘" : "Ctrl";
 
@@ -19,25 +19,25 @@ const getSteps = (isMac: boolean) => {
     },
     {
       targetId: "walkthrough-new-chat",
-      text: "Start a fresh conversation with your AI assistant",
+      text: isMobile
+        ? "Open the menu for new chats, history and account settings"
+        : "Start a fresh conversation with your AI assistant",
       shortcut: `${alt}+N`,
     },
     {
       targetId: "walkthrough-sources-trigger",
       text: "View and manage your sources",
       shortcut: `${alt}+S`,
-      action: "openSources", // Special action to open sources panel
+      openSourcesOnNext: true,
     },
     {
       targetId: "walkthrough-kb-tab",
       text: "Upload and manage your documents to build a personal knowledge base. Your knowledge base is shared across chats.",
-      shortcut: undefined,
     },
     {
       targetId: "walkthrough-citations-tab",
       text: "View AI-retrieved sources and citations for each response",
-      shortcut: undefined,
-      action: "closeSources", // Close panel after this step
+      openSourcesOnNext: false,
     },
     {
       targetId: "walkthrough-text-mode",
@@ -55,32 +55,24 @@ const getSteps = (isMac: boolean) => {
 export function WalkthroughController() {
   const { hasSeenWalkthrough, isWalkthroughStatusLoading, markWalkthroughSeen, isLoading, user } =
     useAuth();
-  const { isMac } = usePlatform();
+  const { isMac, isMobile } = usePlatform();
   const { setSourcesPanelOpen } = useUIStore();
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   const [isVisible, setIsVisible] = useState(true);
-
-  const STEPS = getSteps(isMac);
 
   if (isLoading || isWalkthroughStatusLoading || !user || !isVisible || hasSeenWalkthrough) {
     return null;
   }
 
+  const steps = getSteps(isMac, isMobile);
+  const currentStep = steps[currentStepIndex];
+  if (!currentStep) return null;
+
   const handleNext = () => {
-    const currentStep = STEPS[currentStepIndex];
+    if (currentStep.openSourcesOnNext !== undefined)
+      setSourcesPanelOpen(currentStep.openSourcesOnNext);
 
-    // Handle special actions before moving to next step
-    if (currentStep.action === "openSources") {
-      setSourcesPanelOpen(true);
-      setCurrentStepIndex((prev) => prev + 1);
-      return;
-    }
-
-    if (currentStep.action === "closeSources") {
-      setSourcesPanelOpen(false);
-    }
-
-    if (currentStepIndex < STEPS.length - 1) {
+    if (currentStepIndex < steps.length - 1) {
       setCurrentStepIndex((prev) => prev + 1);
     } else {
       handleComplete();
@@ -88,25 +80,21 @@ export function WalkthroughController() {
   };
 
   const handleComplete = () => {
-    setSourcesPanelOpen(false); // Ensure panel is closed
+    setSourcesPanelOpen(false);
     setIsVisible(false);
     markWalkthroughSeen();
   };
-
-  const currentStep = STEPS[currentStepIndex];
-
-  if (!currentStep) return null;
 
   return (
     <ScribbleOverlay
       targetId={currentStep.targetId}
       text={currentStep.text}
-      shortcut={currentStep.shortcut}
+      shortcut={isMobile ? undefined : currentStep.shortcut}
       onNext={handleNext}
       onSkip={handleComplete}
-      isLastStep={currentStepIndex === STEPS.length - 1}
+      isLastStep={currentStepIndex === steps.length - 1}
       stepNumber={currentStepIndex + 1}
-      totalSteps={STEPS.length}
+      totalSteps={steps.length}
     />
   );
 }

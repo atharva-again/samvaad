@@ -1,6 +1,11 @@
+import { ContextMenu } from "@base-ui/react/context-menu";
 import { motion } from "framer-motion";
-import React from "react";
-import ReactMarkdown from "react-markdown";
+import React, { useRef, useState } from "react";
+import { BookMarked, Copy, Loader2, Pencil, StopCircle, Volume2 } from "lucide-react";
+import { toast } from "sonner";
+import { API_BASE_URL } from "@/lib/config";
+import ReactMarkdown, { type Components } from "react-markdown";
+import { isMobileViewport } from "@/hooks/usePlatform";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 import remarkGfm from "remark-gfm";
 import type { ChatMessage } from "@/lib/api";
@@ -19,16 +24,15 @@ interface MessageBubbleProps {
   onEdit?: (index: number, content: string) => void;
 }
 
-// Props type with index signature for react-markdown compatibility
-type MarkdownProps = Record<string, unknown> & {
-  node?: unknown;
-  [key: string]: unknown;
-};
-
-const markdownComponents = {
-  code(props: MarkdownProps) {
+const markdownComponents: Components = {
+  code(props: {
+    node?: unknown;
+    inline?: boolean;
+    className?: string;
+    children?: React.ReactNode;
+  }) {
     const { node: _node, inline: _inline, className, children, ...rest } = props;
-    const match = /language-(\w+)/.exec((className as string) || "");
+    const match = /language-(\w+)/.exec(className || "");
     return match ? (
       <React.Suspense
         fallback={
@@ -43,36 +47,26 @@ const markdownComponents = {
       </React.Suspense>
     ) : (
       <code
-        className={cn("bg-white/10 rounded px-1.5 py-0.5 font-mono text-sm", className as string)}
+        className={cn("bg-white/10 rounded px-1.5 py-0.5 font-mono text-sm", className)}
         {...rest}
       >
-        {children as React.ReactNode}
+        {children}
       </code>
     );
   },
-  h1: ({ node: _node, ...props }: MarkdownProps) => (
+  h1: ({ node: _node, ...props }) => (
     <h1 className="text-2xl font-bold mb-4 mt-6 text-white" {...props} />
   ),
-  h2: ({ node: _node, ...props }: MarkdownProps) => (
+  h2: ({ node: _node, ...props }) => (
     <h2 className="text-xl font-bold mb-3 mt-5 text-white" {...props} />
   ),
-  h3: ({ node: _node, ...props }: MarkdownProps) => (
+  h3: ({ node: _node, ...props }) => (
     <h3 className="text-lg font-semibold mb-2 mt-4 text-white" {...props} />
   ),
-  ul: ({ node: _node, ...props }: MarkdownProps) => (
-    <ul className="list-disc pl-6 mb-4 space-y-1" {...props} />
-  ),
-  ol: ({ node: _node, ...props }: MarkdownProps) => (
-    <ol className="list-decimal pl-6 mb-4 space-y-1" {...props} />
-  ),
-  li: ({ node: _node, ...props }: MarkdownProps) => <li className="pl-1" {...props} />,
-  p: ({ node: _node, ...props }: MarkdownProps) => (
-    <p className="mb-4 last:mb-0 leading-relaxed" {...props} />
-  ),
-  strong: ({ node: _node, ...props }: MarkdownProps) => (
-    <strong className="font-bold text-white" {...props} />
-  ),
-  blockquote: ({ node: _node, ...props }: MarkdownProps) => (
+  ul: ({ node: _node, ...props }) => <ul className="list-disc pl-6 mb-4 space-y-1" {...props} />,
+  ol: ({ node: _node, ...props }) => <ol className="list-decimal pl-6 mb-4 space-y-1" {...props} />,
+  strong: ({ node: _node, ...props }) => <strong className="font-bold text-white" {...props} />,
+  blockquote: ({ node: _node, ...props }) => (
     <blockquote className="border-l-4 border-signal/50 pl-4 italic my-4 text-white/80" {...props} />
   ),
 };
@@ -82,8 +76,7 @@ interface CitationBadgeProps {
   index: number;
   citationNum: string;
   messageId: string;
-  hasSources: boolean;
-  sources: CitationItem[];
+  sources: CitationItem[] | undefined;
   citedIndices: number[] | undefined;
   openCitations: (messageId: string, citations: CitationItem[], citedIndices?: number[]) => void;
   setHoveredCitationIndex: (
@@ -97,22 +90,25 @@ function CitationBadge({
   index,
   citationNum,
   messageId,
-  hasSources,
   sources,
   citedIndices,
   openCitations,
   setHoveredCitationIndex,
 }: CitationBadgeProps) {
-  const [isLocalHovered, setIsLocalHovered] = React.useState(false);
+  const [isLocalHovered, setIsLocalHovered] = useState(false);
   // Also check global store to support reverse highlighting (SourcesPanel -> MessageBubble)
   const { hoveredCitationIndex, hoveredCitationMessageId } = useUIStore();
   const isGlobalHovered = hoveredCitationIndex === index && hoveredCitationMessageId === messageId;
   const isHovered = isLocalHovered || isGlobalHovered;
 
+  function showSource() {
+    if (messageId && sources) openCitations(messageId, sources, citedIndices);
+  }
+
   return (
     <button
       className={cn(
-        "inline-flex items-center justify-center min-w-[1.2rem] h-[1.2rem] text-[0.65rem] font-bold rounded-full align-text-top ml-0.5 cursor-pointer transition-all duration-150 select-none border-none bg-transparent",
+        "inline-flex items-center justify-center min-w-[1.2rem] h-[1.2rem] max-md:min-w-6 max-md:h-6 text-[0.65rem] font-bold rounded-full align-text-top ml-0.5 cursor-pointer transition-all duration-150 select-none border-none bg-transparent",
         isHovered
           ? "bg-text-primary text-surface scale-110 shadow-[0_0_10px_rgba(255,255,255,0.3)]"
           : "bg-surface-light border border-white/10 text-text-secondary hover:bg-white/20 hover:text-white",
@@ -127,16 +123,12 @@ function CitationBadge({
       }}
       onClick={(e) => {
         e.stopPropagation();
-        if (hasSources && messageId && sources) {
-          openCitations(messageId, sources, citedIndices);
-        }
+        showSource();
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          if (hasSources && messageId && sources) {
-            openCitations(messageId, sources, citedIndices);
-          }
+          showSource();
         }
       }}
       type="button"
@@ -170,10 +162,8 @@ function CitationText({ text, precedesCitationIndex, messageId }: CitationTextPr
   );
 }
 
-import { BookMarked, Copy, Loader2, Pencil, StopCircle, Volume2 } from "lucide-react";
-import { useRef, useState } from "react";
-import { toast } from "sonner";
-import { API_BASE_URL } from "@/lib/config";
+const menuItemClass =
+  "flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 outline-none data-[highlighted]:bg-white/10 data-[disabled]:opacity-50 [&_svg]:size-4";
 
 export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
   const isUser = message.role === "user";
@@ -190,35 +180,23 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
     isSourcesPanelOpen,
   } = useUIStore();
 
-  // Check if message has sources for citations button
-  const hasSources =
-    !isUser && message.sources && Array.isArray(message.sources) && message.sources.length > 0;
+  const sources =
+    !isUser && Array.isArray(message.sources) && message.sources.length > 0
+      ? message.sources
+      : undefined;
 
   // Extract cited indices from content (e.g. [1], [3] or 【1】, 【3】) to filter the sources panel
   const citedIndices = React.useMemo(() => {
-    if (!hasSources) return undefined;
-    // Match both Western [N] and Chinese 【N】 brackets
-    const matches = message.content.match(/(?:\[(\d+)\]|【(\d+)】)/g);
-    if (!matches) return undefined;
-
-    // Extract numbers, subtract 1 (0-indexed), and get unique values
+    if (!sources) return undefined;
     const indices = new Set<number>();
-    matches.forEach((m) => {
-      const match = m.match(/(?:\[(\d+)\]|【(\d+)】)/);
-      if (match) {
-        const num = match[1] || match[2];
-        if (num) indices.add(parseInt(num, 10) - 1);
-      }
-    });
+    for (const match of message.content.matchAll(/(?:\[(\d+)\]|【(\d+)】)/g)) {
+      indices.add(Number(match[1] ?? match[2]) - 1);
+    }
+    return indices.size ? Array.from(indices).sort((a, b) => a - b) : undefined;
+  }, [message.content, sources]);
 
-    return Array.from(indices).sort((a, b) => a - b);
-  }, [message.content, hasSources]);
-
-  const showCitations = hasSources && citedIndices && citedIndices.length > 0;
-
-  // Memoize markdown components - DO NOT depend on hover state to prevent DOM recreation on hover
-  // Hover highlighting is handled via data-attributes and CSS
-  const components = React.useMemo(() => {
+  // Keep renderers stable when only the hovered citation changes.
+  const components = React.useMemo<Components>(() => {
     // Helper to process text and inject citation badges
     const renderWithCitations = (text: string) => {
       // Regex to find [N] or 【N】 patterns
@@ -228,8 +206,7 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
       if (parts.length === 1) return text;
 
       // Map segments to reconstruct elements
-      let keyCounter = 0;
-      return parts.map((part) => {
+      return parts.map((part, position) => {
         // Check if this part is a citation like [1] or 【1】
         const citationMatch = part.match(/^(?:\[(\d+)\]|【(\d+)】)$/);
 
@@ -239,12 +216,11 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
 
           return (
             <CitationBadge
-              key={`citation-${keyCounter++}`}
+              key={`citation-${position}`}
               index={index}
               citationNum={citationNum}
               messageId={message.id || ""}
-              hasSources={hasSources || false}
-              sources={message.sources!}
+              sources={sources}
               citedIndices={citedIndices}
               openCitations={openCitations}
               setHoveredCitationIndex={setHoveredCitationIndex}
@@ -253,14 +229,14 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
         }
 
         // Regular text segment - check if it precedes a citation
-        const nextPart = parts[keyCounter + 1];
+        const nextPart = parts[position + 1];
         const nextMatch = nextPart?.match(/^(?:\[(\d+)\]|【(\d+)】)$/);
 
         if (nextMatch) {
           const nextIndex = parseInt(nextMatch[1] || nextMatch[2], 10) - 1;
           return (
             <CitationText
-              key={`text-${keyCounter++}`}
+              key={`text-${position}`}
               text={part}
               precedesCitationIndex={nextIndex}
               messageId={message.id || ""}
@@ -268,56 +244,88 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
           );
         }
 
-        return <span key={`span-${keyCounter++}`}>{part}</span>;
+        return <span key={`span-${position}`}>{part}</span>;
       });
     };
 
+    const renderChildren = (children: React.ReactNode) =>
+      React.Children.map(children, (child) =>
+        typeof child === "string" ? renderWithCitations(child) : child,
+      );
+
     return {
       ...markdownComponents,
-      p: ({ node: _node, children, ...props }: MarkdownProps) => {
-        const processedChildren = React.Children.map(children, (child) => {
-          if (typeof child === "string") {
-            return renderWithCitations(child);
-          }
-          return child;
-        });
-
-        return (
-          <p className="mb-4 last:mb-0 leading-relaxed" {...props}>
-            {...(processedChildren as React.ReactNode[])}
-          </p>
-        );
-      },
-      li: ({ node: _node, children, ...props }: MarkdownProps) => {
-        const processedChildren = React.Children.map(children, (child) => {
-          if (typeof child === "string") {
-            return renderWithCitations(child);
-          }
-          return child;
-        });
-        return (
-          <li className="pl-1" {...props}>
-            {...(processedChildren as React.ReactNode[])}
-          </li>
-        );
-      },
+      p: ({ node: _node, children, ...props }) => (
+        <p className="mb-4 last:mb-0 leading-relaxed" {...props}>
+          {renderChildren(children)}
+        </p>
+      ),
+      li: ({ node: _node, children, ...props }) => (
+        <li className="pl-1" {...props}>
+          {renderChildren(children)}
+        </li>
+      ),
     };
-  }, [
-    setHoveredCitationIndex,
-    hasSources,
-    message.id,
-    message.sources,
-    openCitations,
-    citedIndices,
-  ]);
+  }, [setHoveredCitationIndex, message.id, sources, openCitations, citedIndices]);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(message.content);
-    toast.success("Copied to clipboard");
+  const holdTimer = useRef<number | undefined>(undefined);
+  const heldMenu = useRef<(() => void) | null>(null);
+  const cancelHold = () => {
+    window.clearTimeout(holdTimer.current);
+    heldMenu.current = null;
+  };
+  React.useEffect(() => cancelHold, []);
+
+  // Base UI handles touch holds and right-clicks. Also support a stationary
+  // mouse press without hijacking drag selection or inline links.
+  const handleMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    cancelHold();
+    if (event.button !== 0 || (event.target as Element).closest("button,a")) return;
+    const { currentTarget, clientX, clientY } = event;
+    const openMenu = () => {
+      if (window.getSelection()?.isCollapsed === false) return;
+      currentTarget.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX,
+          clientY,
+          button: 2,
+        }),
+      );
+    };
+    holdTimer.current = window.setTimeout(() => {
+      // A mouse drag in the responsive preview may still become a swipe.
+      if (isMobileViewport()) heldMenu.current = openMenu;
+      else openMenu();
+    }, 500);
+  };
+
+  const handleCopy = async () => {
+    try {
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(message.content);
+      } else {
+        // HTTP previews don't expose the async Clipboard API.
+        const field = document.createElement("textarea");
+        field.value = message.content;
+        field.readOnly = true;
+        field.className = "fixed top-0 left-0 opacity-0";
+        document.body.append(field);
+        try {
+          field.select();
+          if (!document.execCommand("copy")) throw new Error("Copy unavailable");
+        } finally {
+          field.remove();
+        }
+      }
+      toast.success("Copied to clipboard");
+    } catch {
+      toast.error("Could not copy this message");
+    }
   };
 
   const handleReadAloud = async () => {
-    // If playing, stop playback
     if (isPlaying) {
       if (audioRef.current) {
         audioRef.current.pause();
@@ -335,6 +343,7 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
       // 1. Get a temporary token for the text
       const tokenResponse = await fetch(`${API_BASE_URL}/tts/token`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: message.content }),
       });
@@ -376,7 +385,7 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
 
   // IntersectionObserver: Auto-update citations when scrolling with Citations tab open
   React.useEffect(() => {
-    if (!showCitations || !messageRef.current) return;
+    if (!sources || !citedIndices || !messageRef.current) return;
 
     // Only observe if Citations tab is open
     if (!isSourcesPanelOpen || sourcesPanelTab !== "citations") return;
@@ -386,8 +395,8 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
         entries.forEach((entry) => {
           if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
             // This message is now prominently visible - update citations
-            if (message.id && message.sources) {
-              setCitations(message.id, message.sources!, citedIndices);
+            if (message.id) {
+              setCitations(message.id, sources, citedIndices);
             }
           }
         });
@@ -402,15 +411,7 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
     observer.observe(messageRef.current);
 
     return () => observer.disconnect();
-  }, [
-    showCitations,
-    isSourcesPanelOpen,
-    sourcesPanelTab,
-    message.id,
-    message.sources,
-    citedIndices,
-    setCitations,
-  ]);
+  }, [isSourcesPanelOpen, sourcesPanelTab, message.id, sources, citedIndices, setCitations]);
 
   return (
     <motion.div
@@ -418,100 +419,93 @@ export function MessageBubble({ message, index, onEdit }: MessageBubbleProps) {
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3, ease: "easeOut" }}
-      className={cn("flex w-full mb-6 group relative", isUser ? "justify-end" : "justify-start")}
+      className={cn("flex w-full mb-4 relative", isUser ? "justify-end" : "justify-start")}
     >
-      <div
-        className={cn(
-          "max-w-[85%] md:max-w-[70%] rounded-2xl px-5 py-3 text-base leading-relaxed relative",
-          isUser
-            ? "bg-surface border border-white/10 text-text-primary rounded-br-sm shadow-sm"
-            : "bg-transparent text-text-primary rounded-bl-sm pl-0",
-        )}
-      >
-        {!isUser && (
-          <div className="flex items-center gap-2 mb-1 opacity-50">
-            <div className="w-1.5 h-1.5 rounded-full bg-signal" />
-            <span className="text-xs font-mono uppercase tracking-wider">Samvaad</span>
-          </div>
-        )}
-
-        <div
+      <ContextMenu.Root>
+        <ContextMenu.Trigger
+          tabIndex={0}
+          role="group"
+          aria-label={isUser ? "Your message" : "Samvaad response"}
+          aria-haspopup="menu"
+          aria-keyshortcuts="Shift+F10"
+          onMouseDown={handleMouseDown}
+          onMouseMove={cancelHold}
+          onMouseUp={() => {
+            heldMenu.current?.();
+            cancelHold();
+          }}
+          onMouseLeave={cancelHold}
           className={cn(
-            "prose prose-invert max-w-none break-words",
-            isUser ? "" : "text-text-secondary",
+            "pointer-coarse:select-none focus-visible:outline-2 focus-visible:outline-white/40 data-[popup-open]:outline-none",
+            "min-w-0 max-w-full md:max-w-[70%] rounded-2xl px-3 md:px-5 py-3 text-base leading-relaxed relative",
+            isUser
+              ? "max-md:max-w-[90%] bg-surface border border-white/10 text-text-primary rounded-br-sm shadow-sm"
+              : "bg-transparent text-text-primary rounded-bl-sm pl-0",
           )}
         >
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={components as any}>
-            {message.content}
-          </ReactMarkdown>
-        </div>
+          {!isUser && (
+            <div className="flex items-center gap-2 mb-1 opacity-50">
+              <div className="w-1.5 h-1.5 rounded-full bg-signal" />
+              <span className="text-xs font-mono uppercase tracking-wider">Samvaad</span>
+            </div>
+          )}
 
-        {/* Action Buttons */}
-        {isUser ? (
-          <div className="absolute -bottom-8 right-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center gap-1 bg-surface/50 backdrop-blur-sm border border-white/5 rounded-lg p-1">
-            <button
-              onClick={handleCopy}
-              className="p-1.5 hover:bg-white/10 rounded-md text-text-secondary hover:text-white transition-colors cursor-pointer"
-              title="Copy"
-              type="button"
-            >
-              <Copy className="w-3.5 h-3.5" />
-            </button>
-            {onEdit && (
-              <button
-                onClick={() => onEdit(index, message.content)}
-                className="p-1.5 hover:bg-white/10 rounded-md text-text-secondary hover:text-white transition-colors cursor-pointer"
-                title="Edit"
-                type="button"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
+          <div
+            className={cn(
+              "prose prose-invert max-w-none wrap-anywhere [&_pre]:overflow-x-auto [&_table]:block [&_table]:overflow-x-auto",
+              isUser ? "" : "text-text-secondary",
             )}
+          >
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+              {message.content}
+            </ReactMarkdown>
           </div>
-        ) : (
-          /* Bot Actions */
-          <div className="absolute -bottom-8 left-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center gap-1 bg-surface/50 backdrop-blur-sm border border-white/5 rounded-lg p-1">
-            <button
-              onClick={handleCopy}
-              className="p-1.5 hover:bg-white/10 rounded-md text-text-secondary hover:text-white transition-colors cursor-pointer"
-              title="Copy"
-              type="button"
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Positioner className="z-[200]" sideOffset={6} collisionPadding={10}>
+            <ContextMenu.Popup
+              aria-label="Message actions"
+              className="w-48 max-h-[var(--available-height)] overflow-y-auto rounded-2xl border border-white/10 bg-[#191919] p-1.5 text-sm text-white shadow-2xl outline-none"
             >
-              <Copy className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={handleReadAloud}
-              disabled={isGenerating}
-              className={cn(
-                "p-1.5 hover:bg-white/10 rounded-md text-text-secondary hover:text-white transition-colors cursor-pointer",
-                (isGenerating || isPlaying) && "text-accent",
+              <ContextMenu.Item className={menuItemClass} onClick={handleCopy}>
+                <Copy /> Copy
+              </ContextMenu.Item>
+              {isUser && onEdit && (
+                <ContextMenu.Item
+                  className={menuItemClass}
+                  onClick={() => onEdit(index, message.content)}
+                >
+                  <Pencil /> Edit
+                </ContextMenu.Item>
               )}
-              title={isPlaying ? "Stop Reading" : "Read Aloud"}
-              type="button"
-            >
-              {isGenerating ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : isPlaying ? (
-                <StopCircle className="w-3.5 h-3.5 animate-pulse" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5" />
+              {!isUser && (
+                <ContextMenu.Item
+                  className={menuItemClass}
+                  onClick={handleReadAloud}
+                  disabled={isGenerating}
+                >
+                  {isGenerating ? (
+                    <Loader2 className="animate-spin" />
+                  ) : isPlaying ? (
+                    <StopCircle />
+                  ) : (
+                    <Volume2 />
+                  )}
+                  {isGenerating ? "Preparing audio…" : isPlaying ? "Stop reading" : "Read aloud"}
+                </ContextMenu.Item>
               )}
-            </button>
-            {showCitations && (
-              <button
-                onClick={() =>
-                  openCitations(message.id || `msg-${index}`, message.sources!, citedIndices)
-                }
-                className="p-1.5 hover:bg-white/10 rounded-md text-text-secondary hover:text-white transition-colors cursor-pointer"
-                title="View Citations"
-                type="button"
-              >
-                <BookMarked className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+              {sources && citedIndices && (
+                <ContextMenu.Item
+                  className={menuItemClass}
+                  onClick={() => openCitations(message.id || `msg-${index}`, sources, citedIndices)}
+                >
+                  <BookMarked /> View citations
+                </ContextMenu.Item>
+              )}
+            </ContextMenu.Popup>
+          </ContextMenu.Positioner>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
     </motion.div>
   );
 }

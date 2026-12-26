@@ -44,12 +44,15 @@ interface VoiceConnectOptions {
 }
 
 interface LiveKitVoiceClient {
-  connect: (options: VoiceConnectOptions) => Promise<void>;
+  connect: (options: VoiceConnectOptions, signal?: AbortSignal) => Promise<void>;
   disconnect: () => Promise<void>;
   setMicrophoneEnabled: (enabled: boolean) => Promise<void>;
   switchMicrophone: (deviceId: string) => Promise<void>;
   switchSpeaker: (deviceId: string) => Promise<void>;
   activeMicId: string;
+  activeSpeakerId: string;
+  devices: MediaDeviceInfo[];
+  refreshDevices: () => Promise<void>;
   setOutputVolume: (volume: number) => void;
 }
 
@@ -89,13 +92,14 @@ export function useLiveKitVoiceEvent<T = unknown>(
 
 export function LiveKitProvider({ children }: { children: ReactNode }) {
   const roomRef = useRef<Room | null>(null);
-  const intentionalDisconnectRef = useRef(false);
   const speakerDeviceIdRef = useRef("");
   const outputVolumeRef = useRef(1);
   const listenersRef = useRef(new Map<string, Set<VoiceHandler>>());
   const audioElementsRef = useRef(new Set<HTMLMediaElement>());
   const previousAgentStateRef = useRef<"listening" | "thinking" | "speaking" | "idle">("idle");
   const [activeMicId, setActiveMicId] = useState("default");
+  const [activeSpeakerId, setActiveSpeakerId] = useState("");
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const { setCitations, setSourcesPanelTab, setPendingVoiceCitations } = useUIStore();
 
   const emit = useCallback((event: string, payload?: unknown) => {
@@ -213,7 +217,6 @@ export function LiveKitProvider({ children }: { children: ReactNode }) {
   const disconnect = useCallback(async () => {
     const room = roomRef.current;
     if (!room) return;
-    intentionalDisconnectRef.current = true;
     roomRef.current = null;
     for (const element of audioElementsRef.current) {
       element.remove();
@@ -223,18 +226,20 @@ export function LiveKitProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const connect = useCallback(
-    async (options: VoiceConnectOptions) => {
+    async (options: VoiceConnectOptions, signal?: AbortSignal) => {
+      signal?.throwIfAborted();
       if (roomRef.current) await disconnect();
 
       const response = await fetch(`${API_BASE_URL}/livekit/token`, {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify(options),
       });
       if (!response.ok) {
-        const result = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(result?.error ?? "Unable to create a voice session");
+        const result = (await response.json()) as { error?: string };
+        throw new Error(result.error ?? "Unable to create a voice session");
       }
 
       const result = (await response.json()) as {
@@ -242,10 +247,15 @@ export function LiveKitProvider({ children }: { children: ReactNode }) {
         participantToken: string;
         roomName: string;
       };
+      signal?.throwIfAborted();
       const room = new Room({ adaptiveStream: true, dynacast: true });
       roomRef.current = room;
-      intentionalDisconnectRef.current = false;
+      previousAgentStateRef.current = "idle";
+      room.on(RoomEvent.ActiveDeviceChanged, (kind, deviceId) => {
+        if (roomRef.current === room && kind === "audioinput") setActiveMicId(deviceId);
+      });
       room.on(RoomEvent.TrackSubscribed, (track) => {
+        if (roomRef.current !== room) return;
         if (track.kind === Track.Kind.Audio) attachAudioTrack(track as AudioTrack);
       });
       room.on(RoomEvent.TrackUnsubscribed, (track) => {
@@ -257,26 +267,22 @@ export function LiveKitProvider({ children }: { children: ReactNode }) {
         }
       });
       room.on(RoomEvent.DataReceived, (payload, _participant, _kind, topic) => {
-        if (topic !== LIVEKIT_VOICE_TOPIC) return;
-        try {
-          const event = JSON.parse(new TextDecoder().decode(payload)) as LiveKitVoiceEvent;
-          handleWireEvent(event);
-        } catch (error) {
-          console.error("Invalid LiveKit voice event", error);
-        }
+        if (roomRef.current !== room || topic !== LIVEKIT_VOICE_TOPIC) return;
+        const event = JSON.parse(new TextDecoder().decode(payload)) as LiveKitVoiceEvent;
+        handleWireEvent(event);
       });
       room.on(RoomEvent.Disconnected, (reason) => {
+        if (roomRef.current !== room) return;
         roomRef.current = null;
         for (const element of audioElementsRef.current) element.remove();
         audioElementsRef.current.clear();
-        if (!intentionalDisconnectRef.current) {
-          emit(VoiceEvent.Disconnected, reason);
-        }
-        intentionalDisconnectRef.current = false;
+        emit(VoiceEvent.Disconnected, reason);
       });
 
       try {
         await room.connect(result.serverUrl, result.participantToken);
+        signal?.throwIfAborted();
+        if (roomRef.current !== room) return;
         emit(VoiceEvent.Connected);
         // "default" is a browser sentinel, not a concrete device ID. LiveKit/browser
         // already uses the system default after connect; requesting it explicitly can
@@ -285,17 +291,20 @@ export function LiveKitProvider({ children }: { children: ReactNode }) {
           try {
             await room.switchActiveDevice("audioinput", activeMicId);
           } catch (error) {
+            if (roomRef.current !== room) return;
             console.warn(
               "[LiveKit] Could not select the preferred microphone; keeping the browser default",
               error,
             );
           }
         }
+        signal?.throwIfAborted();
+        if (roomRef.current !== room) return;
         await applyOutputSettings();
       } catch (error) {
-        roomRef.current = null;
-        await room.disconnect().catch(() => undefined);
-        throw error;
+        if (roomRef.current === room) await disconnect();
+        else await room.disconnect();
+        throw new Error("LiveKit room initialization failed", { cause: error });
       }
     },
     [activeMicId, applyOutputSettings, attachAudioTrack, disconnect, emit, handleWireEvent],
@@ -304,18 +313,24 @@ export function LiveKitProvider({ children }: { children: ReactNode }) {
   const setMicrophoneEnabled = useCallback(async (enabled: boolean) => {
     const room = roomRef.current;
     if (!room) return;
-    await room.localParticipant.setMicrophoneEnabled(enabled);
+    const publication = await room.localParticipant.setMicrophoneEnabled(enabled);
+    if (roomRef.current !== room) publication?.track?.stop();
   }, []);
 
   const switchMicrophone = useCallback(async (deviceId: string) => {
-    setActiveMicId(deviceId);
     const room = roomRef.current;
-    if (room) await room.switchActiveDevice("audioinput", deviceId);
+    if (room) {
+      const switched = await room.switchActiveDevice("audioinput", deviceId);
+      if (roomRef.current !== room) return;
+      if (!switched) throw new Error("LiveKit could not switch microphones");
+    }
+    setActiveMicId(deviceId);
   }, []);
 
   const switchSpeaker = useCallback(
     async (deviceId: string) => {
       speakerDeviceIdRef.current = deviceId;
+      setActiveSpeakerId(deviceId);
       await applyOutputSettings(deviceId);
     },
     [applyOutputSettings],
@@ -326,14 +341,42 @@ export function LiveKitProvider({ children }: { children: ReactNode }) {
     setAudioElementsVolume(audioElementsRef.current, volume);
   }, []);
 
-  useEffect(
-    () => () => {
-      for (const element of audioElementsRef.current) element.remove();
-      audioElementsRef.current.clear();
-      void roomRef.current?.disconnect();
-    },
-    [],
-  );
+  const latestEnumeration = useRef<Promise<MediaDeviceInfo[]> | null>(null);
+  const refreshDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const request = navigator.mediaDevices.enumerateDevices();
+    latestEnumeration.current = request;
+    let available: MediaDeviceInfo[];
+    try {
+      available = await request;
+    } catch (error) {
+      // Browsers may refuse enumeration in an inactive document. Keep the last
+      // known devices; discovery is not a prerequisite for default audio.
+      if (request === latestEnumeration.current) {
+        console.warn("[LiveKit] Could not enumerate audio devices", error);
+      }
+      return;
+    }
+    if (request !== latestEnumeration.current) return;
+    setDevices(available);
+    const outputs = available.filter((device) => device.kind === "audiooutput");
+    if (outputs.length && !outputs.some((d) => d.deviceId === speakerDeviceIdRef.current)) {
+      await switchSpeaker(outputs[0].deviceId);
+    }
+  }, [switchSpeaker]);
+
+  useEffect(() => {
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.enumerateDevices) return;
+    void refreshDevices();
+    mediaDevices.addEventListener("devicechange", refreshDevices);
+    return () => {
+      latestEnumeration.current = null;
+      mediaDevices.removeEventListener("devicechange", refreshDevices);
+    };
+  }, [refreshDevices]);
+
+  useEffect(() => () => void disconnect(), [disconnect]);
 
   const client = useMemo<LiveKitVoiceClient>(
     () => ({
@@ -343,10 +386,16 @@ export function LiveKitProvider({ children }: { children: ReactNode }) {
       switchMicrophone,
       switchSpeaker,
       activeMicId,
+      activeSpeakerId,
+      devices,
+      refreshDevices,
       setOutputVolume,
     }),
     [
       activeMicId,
+      activeSpeakerId,
+      devices,
+      refreshDevices,
       connect,
       disconnect,
       setMicrophoneEnabled,

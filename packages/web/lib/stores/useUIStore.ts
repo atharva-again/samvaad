@@ -35,11 +35,12 @@ export interface CitationItem {
   };
 }
 
+export function isSourceAllowed(allowedIds: ReadonlySet<string> | null, id: string) {
+  return allowedIds === null || allowedIds.has(id);
+}
+
 interface UIState {
   isSidebarOpen: boolean;
-  isVoiceSessionActive: boolean;
-  activeVoiceConversationId: string | null;
-  setVoiceSessionActive: (active: boolean, conversationId?: string | null) => void;
   toggleSidebar: () => void;
 
   // Voice Transcript (for citation markers in voice mode)
@@ -123,13 +124,6 @@ export const useUIStore = create<UIState>()(
   persist(
     (set, _get) => ({
       isSidebarOpen: false,
-      isVoiceSessionActive: false,
-      activeVoiceConversationId: null,
-      setVoiceSessionActive: (active, conversationId) =>
-        set({
-          isVoiceSessionActive: active,
-          activeVoiceConversationId: active ? (conversationId ?? null) : null,
-        }),
       toggleSidebar: () => set((state) => ({ isSidebarOpen: !state.isSidebarOpen })),
 
       voiceTranscript: null,
@@ -249,54 +243,30 @@ export const useUIStore = create<UIState>()(
       // RAG Source Whitelist (null = all sources allowed, default)
       allowedSourceIds: null,
       setAllowedSourceIds: (ids) => set({ allowedSourceIds: ids }),
-      toggleAllowedSource: (id) =>
-        set((state) => {
-          const { sources, allowedSourceIds } = state;
-          // If currently null (all allowed), create set with all EXCEPT this id
-          if (allowedSourceIds === null) {
-            const newSet = new Set(sources.map((s) => String(s.id)));
-            newSet.delete(id);
-            return { allowedSourceIds: newSet };
-          }
-          // If set exists, toggle this id
-          const newSet = new Set(allowedSourceIds);
-          if (newSet.has(id)) {
-            newSet.delete(id);
-          } else {
-            newSet.add(id);
-          }
-          // If all sources are now allowed, set to null
-          if (newSet.size === sources.length) {
-            return { allowedSourceIds: null };
-          }
-          return { allowedSourceIds: newSet };
-        }),
+      toggleAllowedSource: (id) => {
+        const { sources, allowedSourceIds, disableSources } = _get();
+        if (allowedSourceIds === null) return disableSources([id]);
+
+        const next = new Set(allowedSourceIds);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        set({ allowedSourceIds: next.size === sources.length ? null : next });
+      },
       enableSources: (ids) =>
         set((state) => {
           const { sources, allowedSourceIds } = state;
           if (allowedSourceIds === null) return {}; // Already all enabled
 
-          const newSet = new Set(allowedSourceIds);
-          ids.forEach((id) => newSet.add(id));
-
-          if (newSet.size === sources.length) {
-            return { allowedSourceIds: null };
-          }
-          return { allowedSourceIds: newSet };
+          const next = new Set(allowedSourceIds);
+          ids.forEach((id) => next.add(id));
+          return { allowedSourceIds: next.size === sources.length ? null : next };
         }),
       disableSources: (ids) =>
         set((state) => {
           const { sources, allowedSourceIds } = state;
-          // If currently null (all allowed), create set with all EXCEPT these ids
-          if (allowedSourceIds === null) {
-            const newSet = new Set(sources.map((s) => String(s.id)));
-            ids.forEach((id) => newSet.delete(id));
-            return { allowedSourceIds: newSet };
-          }
-          // If set exists, remove these ids
-          const newSet = new Set(allowedSourceIds);
-          ids.forEach((id) => newSet.delete(id));
-          return { allowedSourceIds: newSet };
+          const next = new Set(allowedSourceIds ?? sources.map((source) => String(source.id)));
+          ids.forEach((id) => next.delete(id));
+          return { allowedSourceIds: next };
         }),
       allowAllSources: () => set({ allowedSourceIds: null }),
 

@@ -9,7 +9,7 @@ import { MessageList } from "@/components/chat/MessageList";
 import { WelcomeScreen } from "@/components/chat/WelcomeScreen";
 import { type ChatMessage, sendMessage } from "@/lib/api";
 import { useConversationStore } from "@/lib/stores/useConversationStore";
-import { useInputBarStore } from "@/lib/stores/useInputBarStore";
+import { hasLiveVoiceSession, useInputBarStore } from "@/lib/stores/useInputBarStore";
 import { useUIStore, type CitationItem } from "@/lib/stores/useUIStore";
 import { cn, sanitizeInput } from "@/lib/utils";
 
@@ -52,26 +52,18 @@ export function ChatView({ conversationId }: ChatViewProps) {
     [storeMessages],
   );
 
-  // Swipe Detection for Sources Panel
-  const touchStart = useRef<number | null>(null);
-  const touchEnd = useRef<number | null>(null);
-  const {
-    setSourcesPanelOpen,
-    isSidebarOpen,
-    isSourcesPanelOpen,
-    allowedSourceIds,
-    isVoiceSessionActive,
-  } = useUIStore();
-  const { setHasInteracted } = useInputBarStore();
+  const { isSidebarOpen, isSourcesPanelOpen, allowedSourceIds } = useUIStore();
+  const setHasInteracted = useInputBarStore((state) => state.setHasInteracted);
+  const isVoiceSessionActive = useInputBarStore(hasLiveVoiceSession);
 
   const prevConversationIdRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const previousId = prevConversationIdRef.current;
-    if (conversationId && previousId && conversationId !== previousId && !isVoiceSessionActive) {
+    if (conversationId && previousId && conversationId !== previousId) {
       setHasInteracted(false);
     }
     prevConversationIdRef.current = conversationId;
-  }, [conversationId, setHasInteracted, isVoiceSessionActive]);
+  }, [conversationId, setHasInteracted]);
 
   // Load conversation from URL param if provided
   // Skip during active voice sessions to prevent duplicate messages
@@ -92,28 +84,6 @@ export function ChatView({ conversationId }: ChatViewProps) {
     currentConversationId,
     storeMessages.length,
   ]);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    touchEnd.current = null;
-    touchStart.current = e.targetTouches[0].clientX;
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    touchEnd.current = e.targetTouches[0].clientX;
-  };
-
-  const handleTouchEnd = () => {
-    if (!touchStart.current || !touchEnd.current) return;
-    const distance = touchStart.current - touchEnd.current;
-    const isLeftSwipe = distance > 50;
-
-    if (isLeftSwipe) {
-      setSourcesPanelOpen(true);
-    }
-
-    touchStart.current = null;
-    touchEnd.current = null;
-  };
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -283,7 +253,7 @@ export function ChatView({ conversationId }: ChatViewProps) {
   // only when the sources panel is closed. If sources panel is open, we just center in remaining space.
   const viewportOffsetClass = !isSourcesPanelOpen
     ? isSidebarOpen
-      ? "md:pr-[240px]"
+      ? "xl:pr-[240px]"
       : "md:pr-[56px]"
     : "";
 
@@ -293,12 +263,10 @@ export function ChatView({ conversationId }: ChatViewProps) {
         "flex-1 flex flex-col relative min-w-0 overflow-hidden transition-all duration-300",
         viewportOffsetClass,
       )}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
+      data-swipe-panel="chat"
     >
       {/* Chat Area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col overflow-clip">
         {isLoadingMessages ? (
           /* Skeleton Loader - Pulsating animation */
           <div className="flex-1 flex flex-col items-center justify-center px-4">
@@ -345,7 +313,7 @@ export function ChatView({ conversationId }: ChatViewProps) {
           defaultMessage={editMessageContent}
           onMessageConsumed={() => setEditMessageContent(null)}
           onVoiceMessage={handleVoiceMessage}
-          conversationId={conversationId || currentConversationId}
+          conversationId={conversationId}
         />
       </div>
     </div>

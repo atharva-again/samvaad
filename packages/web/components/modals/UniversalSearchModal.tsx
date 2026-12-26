@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowLeft,
   Brain,
   Check,
   ChevronRight,
@@ -23,36 +24,69 @@ import {
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePlatform } from "@/hooks/usePlatform";
 import { deleteFile, renameFile } from "@/lib/api";
 import { filesCache } from "@/lib/cache/filesCache";
 import { type Conversation, useConversationStore } from "@/lib/stores/useConversationStore";
-import { type SourceItem, useUIStore } from "@/lib/stores/useUIStore";
+import { isSourceAllowed, type SourceItem, useUIStore } from "@/lib/stores/useUIStore";
 import { useInputBarStore } from "@/lib/stores/useInputBarStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { useFileProcessor } from "@/hooks/useFileProcessor";
 import { cn } from "@/lib/utils";
+import { PERSONAS, type Persona } from "@/lib/constants";
 
-type SearchCategory = "conversations" | "sources" | "settings";
+const categories = [
+  { id: "conversations", label: "Chats", icon: MessageSquare },
+  { id: "sources", label: "Sources", icon: FileText },
+  { id: "settings", label: "Settings", icon: Settings },
+] as const;
 
-interface SearchResult {
+interface ResultRow {
   id: string;
   title: string;
-  subtitle?: string;
-  category: SearchCategory;
+  subtitle: string;
   icon: React.ReactNode;
-  score: number; // For fuzzy ranking
-  originalData?: Conversation | SourceItem;
+  score: number;
 }
 
-interface ConversationAction {
-  id: "open" | "rename" | "pin" | "delete";
+type ConversationResult = ResultRow & { category: "conversations"; originalData: Conversation };
+type SourceResult = ResultRow & { category: "sources"; originalData: SourceItem };
+type SettingResult = ResultRow & {
+  category: "settings";
+  id: "strict-mode" | "persona" | "logout" | "open-settings-modal";
+};
+type ActionResult = ConversationResult | SourceResult;
+type SearchResult = ActionResult | SettingResult;
+
+type SearchScreen =
+  | { kind: "results" | "persona" }
+  | { kind: "actions" | "delete"; result: ActionResult }
+  | { kind: "rename"; result: ActionResult; name: string; extension: string };
+
+interface MenuAction {
   label: string;
   icon: React.ReactNode;
-  shortcut?: string;
+  shortcut: string;
 }
+
+type ConversationAction = MenuAction & { id: "open" | "rename" | "pin" | "delete" };
+type SourceAction = MenuAction & { id: "open" | "rename" | "toggle-rag" | "delete" };
+
+const RENAME_ACTION = {
+  id: "rename",
+  label: "Rename",
+  icon: <Pencil className="w-4 h-4" />,
+  shortcut: "R",
+} as const;
+
+const DELETE_ACTION = {
+  id: "delete",
+  label: "Delete",
+  icon: <Trash2 className="w-4 h-4 text-red-400" />,
+  shortcut: "D",
+} as const;
 
 const CONVERSATION_ACTIONS: ConversationAction[] = [
   {
@@ -61,32 +95,15 @@ const CONVERSATION_ACTIONS: ConversationAction[] = [
     icon: <FolderOpen className="w-4 h-4" />,
     shortcut: "↵",
   },
-  {
-    id: "rename",
-    label: "Rename",
-    icon: <Pencil className="w-4 h-4" />,
-    shortcut: "R",
-  },
+  RENAME_ACTION,
   {
     id: "pin",
     label: "Pin/Unpin",
     icon: <Pin className="w-4 h-4" />,
     shortcut: "P",
   },
-  {
-    id: "delete",
-    label: "Delete",
-    icon: <Trash2 className="w-4 h-4 text-red-400" />,
-    shortcut: "D",
-  },
+  DELETE_ACTION,
 ];
-
-interface SourceAction {
-  id: "open" | "rename" | "toggle-rag" | "delete";
-  label: string;
-  icon: React.ReactNode;
-  shortcut?: string;
-}
 
 const SOURCE_ACTIONS: SourceAction[] = [
   {
@@ -95,18 +112,8 @@ const SOURCE_ACTIONS: SourceAction[] = [
     icon: <FolderOpen className="w-4 h-4" />,
     shortcut: "↵",
   },
-  {
-    id: "rename",
-    label: "Rename",
-    icon: <Pencil className="w-4 h-4" />,
-    shortcut: "R",
-  },
-  {
-    id: "delete",
-    label: "Delete",
-    icon: <Trash2 className="w-4 h-4 text-red-400" />,
-    shortcut: "D",
-  },
+  RENAME_ACTION,
+  DELETE_ACTION,
 ];
 
 // ─────────────────────────────────────────────────────────────────────
@@ -171,12 +178,12 @@ interface UniversalSearchModalProps {
 
 export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalProps) {
   const navigate = useNavigate();
-  const { isMac } = usePlatform();
+  const { isMac, isMobile } = usePlatform();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Store state
   const {
     isSearchOpen,
+    sources,
     setSearchOpen,
     setSourcesPanelOpen,
     removeSource,
@@ -186,7 +193,6 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
   } = useUIStore();
   const { conversations, deleteConversation, updateConversationTitle, togglePinConversation } =
     useConversationStore();
-  const { sources } = useUIStore();
   const { strictMode, toggleStrictMode, persona, setPersona } = useInputBarStore();
   const { signOut } = useAuth();
   const { refreshSources } = useFileProcessor();
@@ -197,622 +203,458 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
     }
   }, [isSearchOpen, refreshSources]);
 
-  // Local state
   const [query, setQuery] = useState("");
-  const [activeCategory, setActiveCategory] = useState<SearchCategory>("conversations");
+  const [categoryIndex, setCategoryIndex] = useState(0);
+  const { id: activeCategory, label: categoryLabel } = categories[categoryIndex];
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  // Submenu state for conversations
-  const [showSubmenu, setShowSubmenu] = useState(false);
+  const [screen, setScreen] = useState<SearchScreen>({ kind: "results" });
+  const selectedResult = "result" in screen ? screen.result : null;
+  const inActions = screen.kind !== "results";
   const [submenuIndex, setSubmenuIndex] = useState(0);
-  const [selectedResult, setSelectedResult] = useState<SearchResult | null>(null);
-  const [showPersonaSubmenu, setShowPersonaSubmenu] = useState(false);
-  const [personaSubmenuIndex, setPersonaSubmenuIndex] = useState(0);
-
-  // Rename modal state (inline)
-  const [showRenameInput, setShowRenameInput] = useState(false);
-  const [renameValue, setRenameValue] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
-
-  // Delete confirmation state
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  // Async operation states
   const [isDeleting, setIsDeleting] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [isPinning, setIsPinning] = useState(false);
 
-  const closeSearch = useCallback(() => {
-    setSearchOpen(false);
-    setQuery("");
+  function resetResults() {
     setSelectedIndex(0);
-    setShowSubmenu(false);
-    setSubmenuIndex(0);
-    setSelectedResult(null);
-    setShowPersonaSubmenu(false);
-    setShowRenameInput(false);
-    setShowDeleteConfirm(false);
-  }, [setSearchOpen]);
+    setScreen({ kind: "results" });
+  }
 
-  // Refs to access latest state in keyboard handler (avoids stale closure)
-  const stateRef = useRef({
-    showDeleteConfirm: false,
-    isDeleting: false,
-    isRenaming: false,
-    isPinning: false,
-    showRenameInput: false,
-    showSubmenu: false,
-    submenuIndex: 0,
-    showPersonaSubmenu: false,
-    personaSubmenuIndex: 0,
-    selectedIndex: 0,
-    selectedResult: null as SearchResult | null,
-    renameValue: "",
-  });
+  function closeSearch() {
+    setSearchOpen(false);
+  }
 
-  // Keep refs in sync with state
-  useEffect(() => {
-    stateRef.current = {
-      showDeleteConfirm,
-      isDeleting,
-      isRenaming,
-      isPinning,
-      showRenameInput,
-      showSubmenu,
-      submenuIndex,
-      showPersonaSubmenu,
-      personaSubmenuIndex,
-      selectedIndex,
-      selectedResult,
-      renameValue,
-    };
-  });
-
-  // Compute filtered results with fuzzy search for BOTH categories
   const allFilteredResults = useMemo(() => {
-    const getConversationResults = (): SearchResult[] => {
-      if (!query.trim()) {
-        return conversations.slice(0, 8).map((conv) => ({
-          id: conv.id,
-          title: conv.title,
-          subtitle: new Date(conv.createdAt).toLocaleDateString(),
-          category: "conversations" as SearchCategory,
-          icon: <MessageSquare className="w-4 h-4 text-blue-400" />,
-          score: 1,
-          originalData: conv,
-        }));
-      }
+    const searching = query.trim().length > 0;
+    const chats = searching ? conversations : conversations.slice(0, 8);
+    const files = searching ? sources : sources.slice(0, 8);
+    const rank = (rows: SearchResult[]) =>
+      searching
+        ? rows
+            .filter((row) => row.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 10)
+        : rows;
 
-      return conversations
-        .map((conv) => ({
-          id: conv.id,
-          title: conv.title,
-          subtitle: new Date(conv.createdAt).toLocaleDateString(),
-          category: "conversations" as SearchCategory,
-          icon: <MessageSquare className="w-4 h-4 text-blue-400" />,
-          score: fuzzyMatch(conv.title, query),
-          originalData: conv,
-        }))
-        .filter((r) => r.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 10);
-    };
+    const strictModeIcon = (
+      <div className="relative">
+        <Brain className="w-4 h-4 text-purple-400" />
+        {strictMode && (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <Slash className="w-4 h-4 rotate-90 stroke-[1.5px] text-purple-400" />
+          </div>
+        )}
+      </div>
+    );
 
-    const getSourceResults = (): SearchResult[] => {
-      if (!query.trim()) {
-        return sources.slice(0, 8).map((source) => ({
-          id: String(source.id),
-          title: source.name,
-          subtitle: source.type,
-          category: "sources" as SearchCategory,
-          icon: <FileText className="w-4 h-4 text-emerald-400" />,
-          score: 1,
-          originalData: source,
-        }));
-      }
-
-      return sources
-        .map((source) => ({
-          id: String(source.id),
-          title: source.name,
-          subtitle: source.type,
-          category: "sources" as SearchCategory,
-          icon: <FileText className="w-4 h-4 text-emerald-400" />,
-          score: fuzzyMatch(source.name, query),
-          originalData: source,
-        }))
-        .filter((r) => r.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 10);
-    };
-
-    const getSettingsResults = (): SearchResult[] => {
-      const strictModeIcon = (
-        <div className="relative">
-          <Brain className="w-4 h-4 text-purple-400" />
-          {strictMode && (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <Slash className="w-4 h-4 rotate-90 stroke-[1.5px] text-purple-400" />
-            </div>
-          )}
-        </div>
-      );
-
-      const items = [
-        {
-          id: "strict-mode",
-          title: strictMode ? "Disable Strict Mode" : "Enable Strict Mode",
-          subtitle: strictMode
-            ? "Currently using sources only"
-            : "Currently using sources + general knowledge",
-          category: "settings" as SearchCategory,
-          icon: strictModeIcon,
-          score: fuzzyMatch("strict mode", query),
-        },
-        {
-          id: "persona",
-          title: `AI Persona: ${persona}`,
-          subtitle: "Click to change AI personality",
-          category: "settings" as SearchCategory,
-          icon: <User className="w-4 h-4 text-blue-400" />,
-          score: fuzzyMatch(`persona ${persona}`, query),
-        },
-        {
-          id: "logout",
-          title: "Log Out",
-          subtitle: "Sign out of your account",
-          category: "settings" as SearchCategory,
-          icon: <LogOut className="w-4 h-4 text-red-400" />,
-          score: fuzzyMatch("logout sign out", query) || (query.trim() ? 0 : 1),
-        },
-        {
-          id: "open-settings-modal",
-          title: "Open Settings",
-          subtitle: "View all settings",
-          category: "settings" as SearchCategory,
-          icon: <Settings className="w-4 h-4 text-white" />,
-          score: fuzzyMatch("settings open", query) || (query.trim() ? 0 : 1),
-        },
-      ];
-
-      if (!query.trim()) {
-        return items;
-      }
-
-      return items.filter((r) => r.score > 0).sort((a, b) => b.score - a.score);
-    };
+    const settings: SettingResult[] = [
+      {
+        id: "strict-mode",
+        title: strictMode ? "Disable Strict Mode" : "Enable Strict Mode",
+        subtitle: strictMode
+          ? "Currently using sources only"
+          : "Currently using sources + general knowledge",
+        category: "settings",
+        icon: strictModeIcon,
+        score: fuzzyMatch("strict mode", query),
+      },
+      {
+        id: "persona",
+        title: `AI Persona: ${persona}`,
+        subtitle: "Click to change AI personality",
+        category: "settings",
+        icon: <User className="w-4 h-4 text-blue-400" />,
+        score: fuzzyMatch(`persona ${persona}`, query),
+      },
+      {
+        id: "logout",
+        title: "Log Out",
+        subtitle: "Sign out of your account",
+        category: "settings",
+        icon: <LogOut className="w-4 h-4 text-red-400" />,
+        score: fuzzyMatch("logout sign out", query) || (query.trim() ? 0 : 1),
+      },
+      {
+        id: "open-settings-modal",
+        title: "Open Settings",
+        subtitle: "View all settings",
+        category: "settings",
+        icon: <Settings className="w-4 h-4 text-white" />,
+        score: fuzzyMatch("settings open", query) || (query.trim() ? 0 : 1),
+      },
+    ];
 
     return {
-      conversations: getConversationResults(),
-      sources: getSourceResults(),
-      settings: getSettingsResults(),
+      conversations: rank(
+        chats.map((conv) => ({
+          id: conv.id,
+          title: conv.title,
+          subtitle: new Date(conv.createdAt).toLocaleDateString(),
+          category: "conversations",
+          icon: <MessageSquare className="w-4 h-4 text-blue-400" />,
+          score: searching ? fuzzyMatch(conv.title, query) : 1,
+          originalData: conv,
+        })),
+      ),
+      sources: rank(
+        files.map((source) => ({
+          id: String(source.id),
+          title: source.name,
+          subtitle: source.type,
+          category: "sources",
+          icon: <FileText className="w-4 h-4 text-emerald-400" />,
+          score: searching ? fuzzyMatch(source.name, query) : 1,
+          originalData: source,
+        })),
+      ),
+      settings: rank(settings),
     };
   }, [query, conversations, sources, strictMode, persona]);
 
-  // Get current category results
-  const filteredResults =
-    activeCategory === "conversations"
-      ? allFilteredResults.conversations
-      : activeCategory === "sources"
-        ? allFilteredResults.sources
-        : allFilteredResults.settings;
+  const filteredResults = allFilteredResults[activeCategory];
+  function goBack() {
+    if (screen.kind === "rename" || screen.kind === "delete") {
+      setScreen({ kind: "actions", result: screen.result });
+    } else if (inActions) {
+      setScreen({ kind: "results" });
+    } else closeSearch();
+  }
 
-  // Count for tabs
-  const _conversationCount = query.trim()
-    ? allFilteredResults.conversations.length
-    : conversations.length;
-  const _sourceCount = query.trim() ? allFilteredResults.sources.length : sources.length;
+  function startRename(result: ActionResult) {
+    const dot = result.category === "sources" ? result.title.lastIndexOf(".") : -1;
+    setScreen({
+      kind: "rename",
+      result,
+      name: dot < 0 ? result.title : result.title.slice(0, dot),
+      extension: dot < 0 ? "" : result.title.slice(dot),
+    });
+  }
 
-  // Focus input when modal opens
   useEffect(() => {
-    if (isSearchOpen) {
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
+    if (!isSearchOpen) return;
+    const timer = setTimeout(() => inputRef.current?.focus(), 50);
+    // The navigation shortcut can also close Search from outside the modal.
+    const unsubscribe = useUIStore.subscribe(({ isSearchOpen }) => {
+      if (isSearchOpen) return;
+      setCategoryIndex(0);
+      setQuery("");
+      resetResults();
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
   }, [isSearchOpen]);
 
-  // Focus rename input
   useEffect(() => {
-    if (showRenameInput) {
+    if (screen.kind === "rename") {
       setTimeout(() => renameInputRef.current?.focus(), 50);
     }
-  }, [showRenameInput]);
+  }, [screen.kind]);
 
-  // Handle conversation actions
-  const handleConversationAction = useCallback(
-    async (action: ConversationAction["id"], result: SearchResult) => {
-      const conv = result.originalData as Conversation;
+  async function handleConversationAction(
+    action: ConversationAction["id"],
+    result: ConversationResult,
+  ) {
+    const conv = result.originalData;
 
-      switch (action) {
-        case "open":
-          void navigate({ to: "/chat/$id", params: { id: result.id } });
-          closeSearch();
-          break;
-        case "rename":
-          setRenameValue(conv.title);
-          setShowRenameInput(true);
-          break;
-        case "pin":
-          if (isPinning) return;
-          setIsPinning(true);
-          try {
-            await togglePinConversation(result.id);
-            toast.success(conv.isPinned ? "Unpinned conversation" : "Pinned conversation");
-            setShowSubmenu(false);
-          } catch {
-            toast.error("Failed to update pin status");
-          } finally {
-            setIsPinning(false);
-          }
-          break;
-        case "delete":
-          setShowDeleteConfirm(true);
-          break;
-      }
-    },
-    [navigate, closeSearch, togglePinConversation, isPinning],
-  );
-
-  // Handle source actions
-  const handleSourceAction = useCallback(
-    async (action: SourceAction["id"], result: SearchResult) => {
-      const source = result.originalData as SourceItem;
-
-      switch (action) {
-        case "open":
-          // Set the source name in the sources panel search via store
-          useUIStore.getState().setSourcesSearchQuery(result.title);
-          useUIStore.getState().setSourcesPanelTab("knowledge-base");
-          setSourcesPanelOpen(true);
-          closeSearch();
-          break;
-        case "rename": {
-          const lastDot = source.name.lastIndexOf(".");
-          const baseName = lastDot !== -1 ? source.name.slice(0, lastDot) : source.name;
-          setRenameValue(baseName);
-          setShowRenameInput(true);
-          break;
+    switch (action) {
+      case "open":
+        void navigate({ to: "/chat/$id", params: { id: result.id } });
+        closeSearch();
+        break;
+      case "rename":
+        startRename(result);
+        break;
+      case "pin":
+        if (isPinning) return;
+        setIsPinning(true);
+        try {
+          await togglePinConversation(result.id);
+          toast.success(conv.isPinned ? "Unpinned conversation" : "Pinned conversation");
+          setScreen({ kind: "results" });
+        } catch {
+          toast.error("Failed to update pin status");
+        } finally {
+          setIsPinning(false);
         }
-        case "toggle-rag": {
-          toggleAllowedSource(String(source.id));
-          const isNowAllowed =
-            allowedSourceIds === null || !allowedSourceIds.has(String(source.id));
-          toast.success(isNowAllowed ? "Source enabled for RAG" : "Source disabled for RAG");
-          setShowSubmenu(false);
-          break;
-        }
-        case "delete":
-          setShowDeleteConfirm(true);
-          break;
+        break;
+      case "delete":
+        setScreen({ kind: "delete", result });
+        break;
+    }
+  }
+
+  function handleSourceAction(action: SourceAction["id"], result: SourceResult) {
+    switch (action) {
+      case "open":
+        useUIStore.getState().setSourcesSearchQuery(result.title);
+        useUIStore.getState().setSourcesPanelTab("knowledge-base");
+        setSourcesPanelOpen(true);
+        closeSearch();
+        break;
+      case "rename":
+        startRename(result);
+        break;
+      case "toggle-rag": {
+        toggleAllowedSource(result.id);
+        const isNowAllowed = isSourceAllowed(useUIStore.getState().allowedSourceIds, result.id);
+        toast.success(isNowAllowed ? "Source enabled for RAG" : "Source disabled for RAG");
+        setScreen({ kind: "results" });
+        break;
       }
-    },
-    [setSourcesPanelOpen, closeSearch, toggleAllowedSource, allowedSourceIds],
-  );
+      case "delete":
+        setScreen({ kind: "delete", result });
+        break;
+    }
+  }
 
-  // Handle source selection - show submenu (same as conversations)
-  const handleSourceSelect = useCallback((result: SearchResult) => {
-    // Show submenu for sources too
-    setSelectedResult(result);
-    setShowSubmenu(true);
-    setSubmenuIndex(0);
-  }, []);
-
-  const handleSettingsAction = useCallback(
-    (result: SearchResult) => {
-      switch (result.id) {
-        case "strict-mode":
-          toggleStrictMode();
-          toast.success(strictMode ? "Switched to hybrid mode" : "Switched to strict mode");
-          break;
-        case "persona":
-          setShowPersonaSubmenu(true);
-          setPersonaSubmenuIndex(0);
-          break;
-        case "open-settings-modal":
-          closeSearch();
-          onSettingsOpen?.();
-          break;
-        case "logout":
-          signOut().then(() => {
-            toast.success("Logged out successfully");
-            void navigate({ to: "/" });
-          });
-          break;
-      }
-    },
-    [strictMode, toggleStrictMode, closeSearch, onSettingsOpen, signOut, navigate],
-  );
-
-  const handlePersonaSelect = useCallback(
-    (selectedPersona: string) => {
-      setPersona(selectedPersona);
-      toast.success(`Persona changed to ${selectedPersona}`);
-      setShowPersonaSubmenu(false);
-    },
-    [setPersona],
-  );
-
-  const handleSelect = useCallback(
-    (result: SearchResult) => {
-      if (result.category === "conversations") {
-        setSelectedResult(result);
-        setShowSubmenu(true);
+  function handleSelect(result: SearchResult) {
+    if (result.category !== "settings") {
+      setScreen({ kind: "actions", result });
+      setSubmenuIndex(0);
+      return;
+    }
+    switch (result.id) {
+      case "strict-mode":
+        toggleStrictMode();
+        toast.success(strictMode ? "Switched to hybrid mode" : "Switched to strict mode");
+        break;
+      case "persona":
+        setScreen({ kind: "persona" });
         setSubmenuIndex(0);
-      } else if (result.category === "sources") {
-        handleSourceSelect(result);
-      } else if (result.category === "settings") {
-        if (result.id === "persona") {
-          setShowPersonaSubmenu(true);
-          setPersonaSubmenuIndex(0);
-        } else {
-          handleSettingsAction(result);
-        }
-      }
-    },
-    [handleSourceSelect, handleSettingsAction],
-  );
+        break;
+      case "open-settings-modal":
+        closeSearch();
+        onSettingsOpen?.();
+        break;
+      case "logout":
+        signOut().then(() => {
+          toast.success("Logged out successfully");
+          void navigate({ to: "/" });
+        });
+        break;
+    }
+  }
 
-  // Handle rename submit (for both conversations and sources)
-  const handleRenameSubmit = useCallback(async () => {
-    if (!selectedResult || !renameValue.trim() || isRenaming) return;
+  function handlePersonaSelect(selectedPersona: Persona) {
+    setPersona(selectedPersona);
+    toast.success(`Persona changed to ${selectedPersona}`);
+    setScreen({ kind: "results" });
+  }
+
+  async function handleRenameSubmit() {
+    if (screen.kind !== "rename" || isRenaming) return;
+    const { result, extension } = screen;
+    const name = screen.name.trim();
+    if (!name) return;
     setIsRenaming(true);
     try {
-      if (selectedResult.category === "conversations") {
-        await updateConversationTitle(selectedResult.id, renameValue.trim());
+      if (result.category === "conversations") {
+        await updateConversationTitle(result.id, name);
         toast.success("Conversation renamed");
       } else {
-        // Source rename
-        let finalName = renameValue.trim();
-        // Append original extension if it logic calls for it
-        if (selectedResult.title.includes(".")) {
-          const ext = selectedResult.title.slice(selectedResult.title.lastIndexOf("."));
-          // Only append if simpler logic: always re-append extension if we stripped it
-          finalName += ext;
-        }
-
-        await renameFile(selectedResult.id, finalName);
-        updateSource(selectedResult.id, { name: finalName });
+        const finalName = name + extension;
+        await renameFile(result.id, finalName);
+        updateSource(result.id, { name: finalName });
         toast.success("Source renamed");
       }
-      setShowRenameInput(false);
-      setShowSubmenu(false);
+      setScreen({ kind: "results" });
     } catch {
       toast.error(
-        selectedResult.category === "conversations"
+        result.category === "conversations"
           ? "Failed to rename conversation"
           : "Failed to rename source",
       );
     } finally {
       setIsRenaming(false);
     }
-  }, [selectedResult, renameValue, updateConversationTitle, updateSource, isRenaming]);
+  }
 
-  // Keyboard navigation
-  useEffect(() => {
-    if (!isSearchOpen) return;
+  async function handleDeleteConfirm() {
+    if (screen.kind !== "delete" || isDeleting) return;
+    const { result } = screen;
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const state = stateRef.current;
+    setIsDeleting(true);
+    try {
+      if (result.category === "conversations") {
+        await Promise.all([
+          deleteConversation(result.id),
+          new Promise((resolve) => setTimeout(resolve, 800)),
+        ]);
+      } else {
+        await deleteFile(result.id);
+        const userId = useConversationStore.getState().userId;
+        if (userId) {
+          await filesCache.deleteFile(result.id, userId);
+        }
+        removeSource(result.originalData.id);
+      }
+      toast.success(`Deleted "${result.title}"`);
+      setScreen({ kind: "results" });
+    } catch {
+      const kind = result.category === "conversations" ? "conversation" : "source";
+      toast.error(`Failed to delete ${kind}`);
+    } finally {
+      setIsDeleting(false);
+    }
+  }
 
-      // Handle delete confirmation mode FIRST (highest priority)
-      if (state.showDeleteConfirm && state.selectedResult) {
+  // Keep the listener stable while reading the latest search state.
+  const handleKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (screen.kind === "delete") {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === "Escape" || e.key === "c" || e.key === "C") {
+        goBack();
+      } else if (e.key === "Enter") {
+        void handleDeleteConfirm();
+      }
+      return;
+    }
+
+    if (screen.kind === "rename") {
+      if (e.key !== "Escape" && e.key !== "Enter") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") goBack();
+      else void handleRenameSubmit();
+      return;
+    }
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      goBack();
+      return;
+    }
+
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      let count = filteredResults.length;
+      if (screen.kind === "persona") count = PERSONAS.length;
+      else if (selectedResult) {
+        count =
+          selectedResult.category === "conversations"
+            ? CONVERSATION_ACTIONS.length
+            : SOURCE_ACTIONS.length;
+      }
+      const setIndex = inActions ? setSubmenuIndex : setSelectedIndex;
+      const last = count - 1;
+      if (e.key === "ArrowDown") setIndex((prev) => (prev < last ? prev + 1 : 0));
+      else setIndex((prev) => (prev > 0 ? prev - 1 : last));
+      return;
+    }
+
+    if (screen.kind === "persona") {
+      if (e.key === "Enter") {
         e.preventDefault();
-        e.stopPropagation();
-
-        if (e.key === "Escape" || e.key === "c" || e.key === "C") {
-          setShowDeleteConfirm(false);
-          // Go back to submenu, not close everything
-        } else if (e.key === "Enter" && !state.isDeleting) {
-          const conv = state.selectedResult.originalData as Conversation;
-          setIsDeleting(true);
-
-          // Add minimum delay to ensure spinner is visible (UX)
-          Promise.all([
-            deleteConversation(state.selectedResult.id),
-            new Promise((resolve) => setTimeout(resolve, 800)),
-          ])
-            .then(() => {
-              toast.success(`Deleted "${conv.title}"`);
-              setIsDeleting(false);
-              setShowDeleteConfirm(false);
-              setShowSubmenu(false);
-              setSelectedResult(null);
-              // Stay in modal, back to search screen
-            })
-            .catch(() => {
-              toast.error("Failed to delete conversation");
-              setIsDeleting(false);
-            });
-        }
-        return;
+        handlePersonaSelect(PERSONAS[submenuIndex]);
       }
+      return;
+    }
 
-      // Handle rename input mode - only intercept specific keys
-      if (state.showRenameInput) {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          setShowRenameInput(false);
-        } else if (e.key === "Enter") {
-          e.preventDefault();
-          e.stopPropagation();
-          // Inline rename submit using ref values
-          if (state.selectedResult && state.renameValue.trim() && !state.isRenaming) {
-            const isConversation = state.selectedResult.category === "conversations";
-            setIsRenaming(true);
-
-            if (isConversation) {
-              updateConversationTitle(state.selectedResult.id, state.renameValue.trim())
-                .then(() => {
-                  toast.success("Conversation renamed");
-                  setIsRenaming(false);
-                  setShowRenameInput(false);
-                  setShowSubmenu(false);
-                })
-                .catch(() => {
-                  toast.error("Failed to rename conversation");
-                  setIsRenaming(false);
-                });
-            } else {
-              // Source rename
-              renameFile(state.selectedResult.id, state.renameValue.trim())
-                .then(() => {
-                  if (state.selectedResult) {
-                    updateSource(state.selectedResult.id, {
-                      name: state.renameValue.trim(),
-                    });
-                  }
-                  toast.success("Source renamed");
-                  setIsRenaming(false);
-                  setShowRenameInput(false);
-                  setShowSubmenu(false);
-                })
-                .catch(() => {
-                  toast.error("Failed to rename source");
-                  setIsRenaming(false);
-                });
-            }
-          }
-        }
-        // Don't intercept other keys - let user type!
-        return;
-      }
-
-      if (state.showPersonaSubmenu) {
-        const personas = ["default", "tutor", "coder", "friend", "expert"];
-        switch (e.key) {
-          case "ArrowDown":
-            e.preventDefault();
-            setPersonaSubmenuIndex((prev) => (prev < personas.length - 1 ? prev + 1 : 0));
-            break;
-          case "ArrowUp":
-            e.preventDefault();
-            setPersonaSubmenuIndex((prev) => (prev > 0 ? prev - 1 : personas.length - 1));
-            break;
-          case "Enter":
-            e.preventDefault();
-            handlePersonaSelect(personas[state.personaSubmenuIndex]);
-            break;
-          case "Escape":
-            e.preventDefault();
-            setShowPersonaSubmenu(false);
-            break;
-        }
-        return;
-      }
-
-      // Handle submenu mode
-      if (state.showSubmenu && state.selectedResult) {
-        const isConversation = state.selectedResult.category === "conversations";
-        const actionsList = isConversation ? CONVERSATION_ACTIONS : SOURCE_ACTIONS;
-
-        switch (e.key) {
-          case "ArrowDown":
-            e.preventDefault();
-            setSubmenuIndex((prev) => (prev < actionsList.length - 1 ? prev + 1 : 0));
-            break;
-          case "ArrowUp":
-            e.preventDefault();
-            setSubmenuIndex((prev) => (prev > 0 ? prev - 1 : actionsList.length - 1));
-            break;
-          case "Enter":
-            e.preventDefault();
-            if (isConversation) {
-              handleConversationAction(
-                CONVERSATION_ACTIONS[state.submenuIndex].id,
-                state.selectedResult,
-              );
-            } else {
-              handleSourceAction(SOURCE_ACTIONS[state.submenuIndex].id, state.selectedResult);
-            }
-            break;
-          case "Escape":
-            e.preventDefault();
-            setShowSubmenu(false);
-            break;
-          case "r":
-          case "R":
-            e.preventDefault();
-            if (isConversation) {
-              handleConversationAction("rename", state.selectedResult);
-            } else {
-              handleSourceAction("rename", state.selectedResult);
-            }
-            break;
-          case "p":
-          case "P":
-            // Pin/Unpin only for conversations
-            if (isConversation) {
-              e.preventDefault();
-              if (!state.isPinning) {
-                handleConversationAction("pin", state.selectedResult);
-              }
-            }
-            break;
-          case "t":
-          case "T":
-            // Toggle RAG only for sources
-            if (!isConversation) {
-              e.preventDefault();
-              handleSourceAction("toggle-rag", state.selectedResult);
-            }
-            break;
-          case "d":
-          case "D":
-            e.preventDefault();
-            if (isConversation) {
-              handleConversationAction("delete", state.selectedResult);
-            } else {
-              handleSourceAction("delete", state.selectedResult);
-            }
-            break;
-        }
-        return;
-      }
-
-      // Normal mode
+    if (selectedResult) {
+      const isConversation = selectedResult.category === "conversations";
       switch (e.key) {
-        case "ArrowDown":
-          e.preventDefault();
-          setSelectedIndex((prev) => (prev < filteredResults.length - 1 ? prev + 1 : 0));
-          break;
-        case "ArrowUp":
-          e.preventDefault();
-          setSelectedIndex((prev) => (prev > 0 ? prev - 1 : filteredResults.length - 1));
-          break;
         case "Enter":
           e.preventDefault();
-          if (filteredResults[state.selectedIndex]) {
-            handleSelect(filteredResults[state.selectedIndex]);
+          if (isConversation) {
+            handleConversationAction(CONVERSATION_ACTIONS[submenuIndex].id, selectedResult);
+          } else {
+            handleSourceAction(SOURCE_ACTIONS[submenuIndex].id, selectedResult);
           }
           break;
-        case "Escape":
+        case "r":
+        case "R":
           e.preventDefault();
-          closeSearch();
+          startRename(selectedResult);
           break;
-        case "Tab":
+        case "p":
+        case "P":
+          if (isConversation) {
+            e.preventDefault();
+            handleConversationAction("pin", selectedResult);
+          }
+          break;
+        case "t":
+        case "T":
+          if (!isConversation) {
+            e.preventDefault();
+            handleSourceAction("toggle-rag", selectedResult);
+          }
+          break;
+        case "d":
+        case "D":
           e.preventDefault();
-          setActiveCategory((prev) => {
-            if (prev === "conversations") return "sources";
-            if (prev === "sources") return "settings";
-            return "conversations";
-          });
+          setScreen({ kind: "delete", result: selectedResult });
           break;
       }
-    };
+      return;
+    }
 
+    switch (e.key) {
+      case "Enter":
+        e.preventDefault();
+        if (filteredResults[selectedIndex]) {
+          handleSelect(filteredResults[selectedIndex]);
+        }
+        break;
+      case "Tab":
+        e.preventDefault();
+        setCategoryIndex((prev) => (prev + 1) % categories.length);
+        resetResults();
+        break;
+    }
+  });
+
+  useEffect(() => {
+    if (!isSearchOpen) return;
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    isSearchOpen,
-    filteredResults,
-    handleSelect,
-    closeSearch,
-    handleConversationAction,
-    deleteConversation,
-    updateConversationTitle,
-    handleSourceAction,
-    updateSource,
-    handlePersonaSelect,
-  ]);
+  }, [isSearchOpen]);
+
+  function renderAction(
+    action: ConversationAction | SourceAction,
+    index: number,
+    onSelect: () => void,
+  ) {
+    let { label, icon } = action;
+    const loading = action.id === "pin" && isPinning;
+    if (action.id === "pin" && selectedResult?.category === "conversations") {
+      const { isPinned } = selectedResult.originalData;
+      label = isPinned ? "Unpin" : "Pin";
+      icon = <Pin className={cn("w-4 h-4", isPinned && "fill-current")} />;
+    } else if (action.id === "toggle-rag" && selectedResult?.category === "sources") {
+      const allowed = isSourceAllowed(allowedSourceIds, selectedResult.id);
+      label = allowed ? "Disable for RAG" : "Enable for RAG";
+      icon = allowed ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />;
+    }
+
+    return (
+      <button
+        type="button"
+        key={action.id}
+        onClick={onSelect}
+        onMouseEnter={() => setSubmenuIndex(index)}
+        disabled={loading}
+        className={cn(
+          "w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors disabled:opacity-70",
+          submenuIndex === index ? "bg-white/10" : "hover:bg-white/5",
+        )}
+      >
+        <div className="shrink-0 text-white/60">
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : icon}
+        </div>
+        <span className="flex-1 text-sm text-white">{label}</span>
+        <kbd className="px-1.5 py-0.5 text-[10px] bg-white/10 text-white/40 rounded font-mono">
+          {action.shortcut}
+        </kbd>
+      </button>
+    );
+  }
 
   // Highlight matching text with fuzzy support
   const highlightMatch = (text: string, query: string) => {
@@ -858,7 +700,7 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
   return (
     <AnimatePresence>
       {isSearchOpen && (
-        <div className="fixed inset-0 z-[200] flex items-start justify-center pt-[15vh] p-4">
+        <div className="workspace-viewport z-[200] flex items-start justify-center md:pt-[15vh] md:p-4">
           {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -871,123 +713,144 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
 
           {/* Modal */}
           <motion.div
-            initial={{ scale: 0.95, opacity: 0, y: -20 }}
+            role="dialog"
+            aria-label="Search"
+            aria-modal="true"
+            initial={{ scale: isMobile ? 1 : 0.95, opacity: 0, y: isMobile ? 12 : -20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.95, opacity: 0, y: -20 }}
-            transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            className="relative bg-[#0A0A0A] border border-white/10 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl"
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="relative bg-[#0A0A0A] md:border border-white/10 md:rounded-2xl w-full md:max-w-lg max-md:h-full max-h-full flex flex-col overflow-hidden shadow-2xl"
           >
-            {/* Search Input */}
-            <div className="flex items-center gap-3 px-4 py-3 border-b border-white/10">
-              <Search className="w-5 h-5 text-white/40 shrink-0" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setSelectedIndex(0);
-                  setShowSubmenu(false);
-                }}
-                placeholder="Search conversations, sources, and settings..."
-                className="flex-1 bg-transparent text-white text-sm placeholder:text-white/30 outline-none"
-              />
+            <div className="flex shrink-0 items-center gap-1 px-2 py-3 md:gap-3 md:px-4 md:border-b border-white/10">
               <button
                 type="button"
-                onClick={closeSearch}
-                className="p-1 hover:bg-white/10 rounded-md transition-colors"
+                aria-label={inActions ? "Back to search" : "Close search"}
+                onClick={goBack}
+                className="grid size-11 place-items-center rounded-full active:bg-white/10 md:hidden"
               >
-                <X className="w-4 h-4 text-white/40" />
+                <ArrowLeft size={21} />
+              </button>
+              {isMobile && inActions ? (
+                <h2 className="font-semibold">
+                  {screen.kind === "persona"
+                    ? "Persona"
+                    : screen.kind === "rename"
+                      ? "Rename"
+                      : screen.kind === "delete"
+                        ? "Confirm deletion"
+                        : "Actions"}
+                </h2>
+              ) : (
+                <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-3 max-md:mr-2 max-md:h-12 max-md:rounded-2xl max-md:bg-white/[0.07] max-md:pl-3 max-md:ring-1 max-md:ring-inset max-md:ring-white/10 max-md:focus-within:ring-white/25">
+                  <Search className="size-5 text-white/50 shrink-0" />
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    aria-label="Search"
+                    enterKeyHint="search"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      resetResults();
+                    }}
+                    placeholder={
+                      isMobile
+                        ? `Search ${categoryLabel.toLowerCase()}`
+                        : "Search conversations, sources, and settings..."
+                    }
+                    className="flex-1 min-w-0 bg-transparent text-white text-sm placeholder:text-white/45 outline-none"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      className="grid size-11 shrink-0 place-items-center text-white/65 md:hidden"
+                      onClick={() => {
+                        setQuery("");
+                        resetResults();
+                        inputRef.current?.focus();
+                      }}
+                    >
+                      <X size={18} />
+                    </button>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                aria-label="Close search"
+                onClick={closeSearch}
+                className="hidden md:block p-1 hover:bg-white/10 rounded-md transition-colors"
+              >
+                <X className="size-4 text-white/40" />
               </button>
             </div>
 
-            {/* Category Tabs with counts */}
-            <div className="flex items-center gap-1 px-4 py-2 border-b border-white/5">
-              <button
-                type="button"
-                onClick={() => setActiveCategory("conversations")}
-                className={cn(
-                  "px-3 py-1.5 text-xs font-medium rounded-lg transition-all",
-                  activeCategory === "conversations"
-                    ? "bg-white/10 text-white"
-                    : "text-white/50 hover:text-white/70 hover:bg-white/5",
-                )}
-              >
-                <span className="flex items-center gap-1.5">
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  Conversations
-                  {query.trim() && (
-                    <span className="ml-1 px-1.5 py-0.5 text-[10px] bg-white/10 rounded-full">
-                      {allFilteredResults.conversations.length}
-                    </span>
-                  )}
+            {(!isMobile || !inActions) && (
+              <div className="flex shrink-0 items-center gap-1 px-4 md:py-2 border-b border-white/10">
+                {categories.map(({ id, label, icon: Icon }, index) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={activeCategory === id}
+                    onClick={() => {
+                      setCategoryIndex(index);
+                      resetResults();
+                    }}
+                    className={cn(
+                      "flex items-center justify-center gap-1 md:gap-1.5 max-md:flex-1 max-md:h-11 max-md:border-b-2 md:px-3 md:py-1.5 text-sm md:text-xs font-medium md:rounded-lg transition-colors",
+                      activeCategory === id
+                        ? "border-white md:bg-white/10 text-white"
+                        : "border-transparent text-white/55 hover:text-white/80 md:hover:bg-white/5",
+                    )}
+                  >
+                    <Icon className="hidden md:block size-3.5" />
+                    {id === "conversations" && !isMobile ? "Conversations" : label}
+                    {query.trim() && (
+                      <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px]">
+                        {allFilteredResults[id].length}
+                      </span>
+                    )}
+                  </button>
+                ))}
+                <span className="hidden md:block ml-auto text-[10px] text-white/30 font-mono">
+                  Tab to switch
                 </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveCategory("sources")}
-                className={cn(
-                  "px-3 py-1.5 text-xs font-medium rounded-lg transition-all",
-                  activeCategory === "sources"
-                    ? "bg-white/10 text-white"
-                    : "text-white/50 hover:text-white/70 hover:bg-white/5",
-                )}
-              >
-                <span className="flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5" />
-                  Sources
-                  {query.trim() && (
-                    <span className="ml-1 px-1.5 py-0.5 text-[10px] bg-white/10 rounded-full">
-                      {allFilteredResults.sources.length}
-                    </span>
-                  )}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveCategory("settings")}
-                className={cn(
-                  "px-3 py-1.5 text-xs font-medium rounded-lg transition-all",
-                  activeCategory === "settings"
-                    ? "bg-white/10 text-white"
-                    : "text-white/50 hover:text-white/70 hover:bg-white/5",
-                )}
-              >
-                <span className="flex items-center gap-1.5">
-                  <Settings className="w-3.5 h-3.5" />
-                  Settings
-                  {query.trim() && (
-                    <span className="ml-1 px-1.5 py-0.5 text-[10px] bg-white/10 rounded-full">
-                      {allFilteredResults.settings.length}
-                    </span>
-                  )}
-                </span>
-              </button>
-              <span className="ml-auto text-[10px] text-white/30 font-mono">Tab to switch</span>
-            </div>
+              </div>
+            )}
 
             {/* Results */}
-            <div className="max-h-[50vh] overflow-y-auto">
+            <div
+              key={activeCategory}
+              className="min-h-0 md:max-h-[50vh] overscroll-contain overflow-y-auto max-md:pb-[env(safe-area-inset-bottom)] max-md:[&_button]:min-h-11"
+            >
               {filteredResults.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-sm text-white/40">
-                    {query ? "No results found" : "No items yet"}
+                <div className="py-12 px-6 text-center">
+                  <Search className="mx-auto mb-3 size-6 text-white/40 md:hidden" />
+                  <p className="text-sm text-white/70">
+                    {query ? "No results found" : `No ${categoryLabel.toLowerCase()} yet`}
                   </p>
+                  {query && (
+                    <p className="mt-1 text-sm text-white/45 md:hidden">
+                      Try another keyword or category.
+                    </p>
+                  )}
                 </div>
-              ) : showPersonaSubmenu ? (
+              ) : screen.kind === "persona" ? (
                 <div className="py-2">
                   <div className="px-4 py-2 border-b border-white/5">
                     <p className="text-xs text-white/40">Select AI Persona:</p>
                   </div>
-                  {["default", "tutor", "coder", "friend", "expert"].map((p, index) => (
+                  {PERSONAS.map((p, index) => (
                     <button
                       type="button"
                       key={p}
                       onClick={() => handlePersonaSelect(p)}
-                      onMouseEnter={() => setPersonaSubmenuIndex(index)}
+                      onMouseEnter={() => setSubmenuIndex(index)}
                       className={cn(
                         "w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors",
-                        personaSubmenuIndex === index ? "bg-white/10" : "hover:bg-white/5",
+                        submenuIndex === index ? "bg-white/10" : "hover:bg-white/5",
                       )}
                     >
                       <span className="flex-1 text-sm text-white capitalize">{p}</span>
@@ -995,7 +858,7 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                     </button>
                   ))}
                 </div>
-              ) : showSubmenu && selectedResult ? (
+              ) : selectedResult ? (
                 /* Submenu for conversation actions */
                 <div className="py-2">
                   <div className="px-4 py-2 border-b border-white/5">
@@ -1003,28 +866,27 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                     <p className="text-sm text-white truncate">{selectedResult.title}</p>
                   </div>
 
-                  {showRenameInput ? (
+                  {screen.kind === "rename" ? (
                     <div className="px-4 py-4">
                       <div className="flex items-center bg-white/5 border border-white/10 rounded-lg px-3 focus-within:border-white/20">
                         <input
                           ref={renameInputRef}
                           type="text"
-                          value={renameValue}
-                          onChange={(e) => setRenameValue(e.target.value)}
+                          value={screen.name}
+                          onChange={(e) => setScreen({ ...screen, name: e.target.value })}
                           placeholder="New name..."
                           className="w-full bg-transparent py-2.5 text-sm text-white placeholder:text-white/30 outline-none flex-1 min-w-0"
                         />
-                        {selectedResult.category === "sources" &&
-                          selectedResult.title.includes(".") && (
-                            <span className="text-sm text-white/40 select-none ml-1">
-                              {selectedResult.title.slice(selectedResult.title.lastIndexOf("."))}
-                            </span>
-                          )}
+                        {screen.extension && (
+                          <span className="text-sm text-white/40 select-none ml-1">
+                            {screen.extension}
+                          </span>
+                        )}
                       </div>
                       <div className="flex gap-2 mt-3">
                         <button
                           type="button"
-                          onClick={() => setShowRenameInput(false)}
+                          onClick={goBack}
                           disabled={isRenaming}
                           className="flex-1 py-2.5 text-xs text-white/50 hover:text-white hover:bg-white/5 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                         >
@@ -1055,7 +917,7 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                         </button>
                       </div>
                     </div>
-                  ) : showDeleteConfirm ? (
+                  ) : screen.kind === "delete" ? (
                     <div className="px-4 py-4">
                       <div className="text-center mb-4">
                         <p className="text-sm text-white">
@@ -1067,7 +929,7 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                       <div className="flex gap-2">
                         <button
                           type="button"
-                          onClick={() => setShowDeleteConfirm(false)}
+                          onClick={goBack}
                           disabled={isDeleting}
                           className="flex-1 py-2.5 text-xs text-white/50 hover:text-white hover:bg-white/5 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                         >
@@ -1078,40 +940,7 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            if (selectedResult && !isDeleting) {
-                              setIsDeleting(true);
-
-                              try {
-                                if (selectedResult.category === "conversations") {
-                                  const conv = selectedResult.originalData as Conversation;
-                                  await Promise.all([
-                                    deleteConversation(selectedResult.id),
-                                    new Promise((resolve) => setTimeout(resolve, 800)),
-                                  ]);
-                                  toast.success(`Deleted "${conv.title}"`);
-                                } else {
-                                  const source = selectedResult.originalData as SourceItem;
-                                  await deleteFile(selectedResult.id);
-                                  const userId = useConversationStore.getState().userId;
-                                  if (userId) {
-                                    await filesCache.deleteFile(selectedResult.id, userId);
-                                  }
-                                  removeSource(source.id);
-                                  toast.success(`Deleted "${source.name}"`);
-                                }
-                                setIsDeleting(false);
-                                setShowDeleteConfirm(false);
-                                setShowSubmenu(false);
-                                setSelectedResult(null);
-                              } catch {
-                                toast.error(
-                                  `Failed to delete ${selectedResult.category === "conversations" ? "conversation" : "source"}`,
-                                );
-                                setIsDeleting(false);
-                              }
-                            }
-                          }}
+                          onClick={handleDeleteConfirm}
                           disabled={isDeleting}
                           className="flex-1 py-2.5 text-xs bg-red-500/20 text-red-400 hover:bg-red-500/30 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-70"
                         >
@@ -1132,87 +961,26 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                       </div>
                     </div>
                   ) : selectedResult.category === "conversations" ? (
-                    CONVERSATION_ACTIONS.map((action, index) => {
-                      // Dynamic overrides for Pin action
-                      let label = action.label;
-                      let icon = action.icon;
-                      let isLoading = false;
-
-                      if (action.id === "pin" && selectedResult) {
-                        const conv = selectedResult.originalData as Conversation;
-                        label = conv.isPinned ? "Unpin" : "Pin";
-                        icon = <Pin className={cn("w-4 h-4", conv.isPinned && "fill-current")} />;
-                        isLoading = isPinning;
-                      }
-
-                      return (
-                        <button
-                          type="button"
-                          key={action.id}
-                          onClick={() => handleConversationAction(action.id, selectedResult)}
-                          onMouseEnter={() => setSubmenuIndex(index)}
-                          disabled={isLoading}
-                          className={cn(
-                            "w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors disabled:opacity-70",
-                            submenuIndex === index ? "bg-white/10" : "hover:bg-white/5",
-                          )}
-                        >
-                          <div className="shrink-0 text-white/60">
-                            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : icon}
-                          </div>
-                          <span className="flex-1 text-sm text-white">{label}</span>
-                          {action.shortcut && (
-                            <kbd className="px-1.5 py-0.5 text-[10px] bg-white/10 text-white/40 rounded font-mono">
-                              {action.shortcut}
-                            </kbd>
-                          )}
-                        </button>
-                      );
-                    })
+                    CONVERSATION_ACTIONS.map((action, index) =>
+                      renderAction(action, index, () =>
+                        handleConversationAction(action.id, selectedResult),
+                      ),
+                    )
                   ) : (
-                    /* Source Actions */
-                    SOURCE_ACTIONS.map((action, index) => {
-                      // Dynamic overrides for Toggle RAG action
-                      let label = action.label;
-                      let icon = action.icon;
-
-                      if (action.id === "toggle-rag" && selectedResult) {
-                        const source = selectedResult.originalData as SourceItem;
-                        const isAllowed =
-                          allowedSourceIds === null || allowedSourceIds.has(String(source.id));
-                        label = isAllowed ? "Disable for RAG" : "Enable for RAG";
-                        icon = isAllowed ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        );
-                      }
-
-                      return (
-                        <button
-                          type="button"
-                          key={action.id}
-                          onClick={() => handleSourceAction(action.id, selectedResult)}
-                          onMouseEnter={() => setSubmenuIndex(index)}
-                          className={cn(
-                            "w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors",
-                            submenuIndex === index ? "bg-white/10" : "hover:bg-white/5",
-                          )}
-                        >
-                          <div className="shrink-0 text-white/60">{icon}</div>
-                          <span className="flex-1 text-sm text-white">{label}</span>
-                          {action.shortcut && (
-                            <kbd className="px-1.5 py-0.5 text-[10px] bg-white/10 text-white/40 rounded font-mono">
-                              {action.shortcut}
-                            </kbd>
-                          )}
-                        </button>
-                      );
-                    })
+                    SOURCE_ACTIONS.map((action, index) =>
+                      renderAction(action, index, () =>
+                        handleSourceAction(action.id, selectedResult),
+                      ),
+                    )
                   )}
                 </div>
               ) : (
                 <div className="py-2">
+                  {isMobile && !query && activeCategory !== "settings" && (
+                    <h3 className="px-5 pt-3 pb-2 text-xs font-medium text-white/50">
+                      {activeCategory === "conversations" ? "Recent chats" : "Knowledge base"}
+                    </h3>
+                  )}
                   {filteredResults.map((result, index) => (
                     <button
                       type="button"
@@ -1220,20 +988,24 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                       onClick={() => handleSelect(result)}
                       onMouseEnter={() => setSelectedIndex(index)}
                       className={cn(
-                        "w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors",
-                        selectedIndex === index ? "bg-white/10" : "hover:bg-white/5",
+                        "w-full flex items-center gap-3 px-4 py-3 md:py-2.5 text-left transition-colors active:bg-white/10",
+                        selectedIndex === index ? "md:bg-white/10" : "hover:bg-white/5",
                       )}
                     >
-                      <div className="shrink-0">{result.icon}</div>
+                      <div className="shrink-0 max-md:grid max-md:place-items-center max-md:size-10 max-md:rounded-xl max-md:bg-white/[0.06]">
+                        {result.icon}
+                      </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm text-white truncate">
+                        <p className="text-[15px] md:text-sm text-white truncate">
                           {highlightMatch(result.title, query)}
                         </p>
                         {result.subtitle && (
-                          <p className="text-xs text-white/40 truncate">{result.subtitle}</p>
+                          <p className="text-xs text-white/50 truncate max-md:mt-1">
+                            {result.subtitle}
+                          </p>
                         )}
                       </div>
-                      {selectedIndex === index && (
+                      {(isMobile || selectedIndex === index) && (
                         <ChevronRight className="w-4 h-4 text-white/30 shrink-0" />
                       )}
                     </button>
@@ -1243,7 +1015,7 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
             </div>
 
             {/* Footer with keyboard hints */}
-            <div className="flex items-center justify-between px-4 py-2.5 border-t border-white/5 bg-white/[0.02]">
+            <div className="hidden md:flex items-center justify-between px-4 py-2.5 border-t border-white/5 bg-white/[0.02]">
               <div className="flex items-center gap-4 text-[10px] text-white/30">
                 <span className="flex items-center gap-1">
                   <kbd className="px-1.5 py-0.5 bg-white/10 rounded font-mono">↑</kbd>
@@ -1253,9 +1025,9 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                 <span className="flex items-center gap-1">
                   <kbd className="px-1.5 py-0.5 bg-white/10 rounded font-mono">↵</kbd>
                   <span className="ml-1">
-                    {showSubmenu
+                    {selectedResult
                       ? "confirm"
-                      : showPersonaSubmenu
+                      : screen.kind === "persona"
                         ? "select"
                         : activeCategory === "settings" &&
                             filteredResults[selectedIndex]?.id === "strict-mode"
@@ -1265,9 +1037,7 @@ export function UniversalSearchModal({ onSettingsOpen }: UniversalSearchModalPro
                 </span>
                 <span className="flex items-center gap-1">
                   <kbd className="px-1.5 py-0.5 bg-white/10 rounded font-mono">esc</kbd>
-                  <span className="ml-1">
-                    {showSubmenu || showPersonaSubmenu ? "back" : "close"}
-                  </span>
+                  <span className="ml-1">{inActions ? "back" : "close"}</span>
                 </span>
               </div>
               <div className="flex items-center gap-1 text-[10px] text-white/30">
