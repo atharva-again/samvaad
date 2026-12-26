@@ -14,7 +14,7 @@ export function MessageList({ messages, isLoading, onEdit }: MessageListProps) {
   // Scroll to bottom only when new messages are added, not on hover/re-renders
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, []);
+  }, [messages.length]);
 
   return (
     <div className="chat-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
