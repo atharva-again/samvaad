@@ -23,7 +23,7 @@ export function Hero({ opacity, scale }: HeroProps) {
   return (
     <section className="relative w-full overflow-hidden">
       <Background />
-      <div className="px-6 pt-32 pb-16 mx-auto max-w-6xl md:pt-40 md:pb-24 lg:pt-48 lg:pb-32 text-center relative z-10">
+      <div className="px-5 pt-24 pb-10 mx-auto max-w-6xl md:pt-40 md:pb-24 lg:pt-48 lg:pb-32 text-center relative z-10">
         <motion.div style={{ opacity, scale }} className="relative max-w-4xl mx-auto">
           <motion.div initial="hidden" animate="visible" transition={{ staggerChildren: 0.1 }}>
             <motion.div
@@ -39,7 +39,7 @@ export function Hero({ opacity, scale }: HeroProps) {
 
             <motion.h1
               variants={itemVariants}
-              className="text-4xl tracking-tight leading-[1.15] md:text-6xl lg:text-7xl text-white pb-4"
+              className="text-[min(9vw,2.5rem)] tracking-tight leading-[1.15] md:text-6xl lg:text-7xl text-white pb-4"
             >
               <span className="font-bold">Dialogue for</span> <br className="hidden md:block" />
               <RotatingText

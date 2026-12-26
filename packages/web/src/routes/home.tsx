@@ -35,7 +35,7 @@ function LandingPage() {
     >
       <Navbar />
 
-      <main className="relative z-10 bg-[#030303] mb-[500px] md:mb-[600px] shadow-2xl">
+      <main className="relative z-10 bg-[#030303] md:mb-[600px] shadow-2xl">
         <Hero opacity={opacity} scale={scale} />
         <AppMockup />
         <Features />

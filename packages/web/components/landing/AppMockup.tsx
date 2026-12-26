@@ -21,12 +21,12 @@ export function AppMockup() {
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true }}
       transition={{ duration: 1, ease: [0.16, 1, 0.3, 1] }}
-      className="relative mt-20 perspective-[1500px] w-full max-w-5xl mx-auto"
+      className="relative mt-6 md:mt-20 perspective-[1500px] w-full max-w-5xl mx-auto"
     >
       <div className="absolute -inset-4 bg-white/5 blur-[100px] opacity-10 pointer-events-none" />
 
       <div className="relative overflow-hidden border border-white/10 bg-[#080808] rounded-2xl shadow-2xl flex h-[450px] md:h-[600px] lg:h-[650px] rotate-x-[1deg] hover:rotate-x-0 transition-transform duration-700 antialiased">
-        <aside className="w-16 md:w-20 border-r border-white/5 flex flex-col items-center py-6 gap-6 bg-[#0a0a0a] shrink-0">
+        <aside className="w-16 md:w-20 border-r border-white/5 hidden sm:flex flex-col items-center py-6 gap-6 bg-[#0a0a0a] shrink-0">
           <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center mb-4">
             <div className="text-sm font-bold text-white tracking-tighter">S</div>
           </div>
@@ -48,7 +48,7 @@ export function AppMockup() {
         </aside>
 
         <div className="flex-1 flex flex-col bg-void relative min-w-0">
-          <div className="flex-1 p-6 md:p-10 space-y-12 text-left overflow-y-auto overflow-x-hidden scrollbar-none">
+          <div className="flex-1 p-4 md:p-10 space-y-6 md:space-y-12 text-left overflow-y-auto overflow-x-hidden scrollbar-none">
             <div className="space-y-6 opacity-30">
               <div className="flex flex-col gap-2 max-w-[85%] ml-auto items-end">
                 <div className="px-5 py-2.5 rounded-2xl rounded-tr-sm bg-[#1a1a1a] border border-white/10 shadow-sm w-48 h-8 animate-pulse" />
@@ -78,15 +78,15 @@ export function AppMockup() {
             </div>
           </div>
 
-          <div className="p-8 bg-transparent flex justify-center mt-auto text-left">
+          <div className="p-3 md:p-8 bg-transparent flex justify-center mt-auto text-left">
             <div className="w-full max-w-lg h-14 bg-[#0a0a0a] rounded-full border border-white/10 flex items-center p-1.5 shadow-2xl relative">
-              <div className="flex-1 flex items-center justify-center gap-3 px-6 h-full bg-white/5 rounded-full border border-white/5 shadow-sm relative group cursor-pointer transition-all">
+              <div className="flex-1 flex items-center justify-center gap-1 px-1 md:gap-3 md:px-6 h-full bg-white/5 rounded-full border border-white/5 shadow-sm relative group cursor-pointer transition-all">
                 <MessageSquare className="w-4 h-4 text-white/60" />
                 <span className="text-[11px] md:text-xs font-bold text-white uppercase tracking-wider">
                   Text Mode
                 </span>
               </div>
-              <div className="flex-1 flex items-center justify-center gap-3 px-6 h-full group cursor-pointer transition-all">
+              <div className="flex-1 flex items-center justify-center gap-1 px-1 md:gap-3 md:px-6 h-full group cursor-pointer transition-all">
                 <Mic className="w-4 h-4 text-white/30" />
                 <span className="text-[11px] md:text-xs font-bold text-white/30 uppercase tracking-wider">
                   Voice Mode
